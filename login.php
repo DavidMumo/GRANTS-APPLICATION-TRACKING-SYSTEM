@@ -662,6 +662,76 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['login'])) {
 
             .welcome-description {
                 font-size: 14px;
+
+
+/* =================================
+   GRANTCONNECT RESEARCH IMAGE GALLERY
+================================= */
+
+.welcome-gallery {
+    display: grid;
+    grid-template-columns: 1.25fr 0.75fr;
+    gap: 12px;
+    height: 230px;
+    max-width: 600px;
+    margin: 0 0 28px;
+}
+
+.gallery-image {
+    position: relative;
+    overflow: hidden;
+    border-radius: 16px;
+    box-shadow: 0 10px 25px rgba(15, 23, 42, 0.12);
+    border: 3px solid white;
+}
+
+.gallery-image img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    transition: transform 0.5s ease;
+}
+
+.gallery-image:hover img {
+    transform: scale(1.06);
+}
+
+.gallery-caption {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    padding: 25px 12px 12px;
+    color: white;
+    font-size: 12px;
+    font-weight: 700;
+    background: linear-gradient(
+        transparent,
+        rgba(10, 25, 55, 0.8)
+    );
+}
+
+/* Responsive gallery */
+@media (max-width: 900px) {
+    .welcome-gallery {
+        margin-left: auto;
+        margin-right: auto;
+    }
+}
+
+@media (max-width: 576px) {
+    .welcome-gallery {
+        height: 180px;
+        gap: 8px;
+    }
+
+    .gallery-caption {
+        font-size: 10px;
+        padding: 20px 7px 8px;
+    }
+}
+
             }
 
             .feature-list {
@@ -987,6 +1057,8 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['login'])) {
                     with potential research collaborators.
 
                 </p>
+
+                
 
 
                 <!-- =================================
