@@ -26,7 +26,49 @@ while ($row = mysqli_fetch_assoc($result)) {
     $grants[] = $row;
 }
 
-// Corrected function: explicit parameter and return types
+// Fetch active collaboration calls linked to grant applications
+$collaboration_calls = [];
+
+$collaboration_sql = "
+    SELECT
+        cc.call_id,
+        cc.grant_application_id,
+        cc.project_title,
+        cc.research_area,
+        cc.description,
+        cc.required_skills,
+        cc.required_members,
+        cc.deadline,
+        cc.created_by,
+        u.full_name AS researcher_name,
+        ga.grant_id
+    FROM collaboration_calls cc
+    INNER JOIN grant_applications ga
+        ON cc.grant_application_id = ga.application_id
+    LEFT JOIN users u
+        ON cc.created_by = u.user_id
+    WHERE cc.deadline >= CURDATE()
+    ORDER BY cc.date_created DESC
+";
+
+$collaboration_result = mysqli_query($conn, $collaboration_sql);
+
+if (!$collaboration_result) {
+    die("Unable to retrieve collaboration opportunities: " . mysqli_error($conn));
+}
+
+while ($call = mysqli_fetch_assoc($collaboration_result)) {
+
+    $linked_grant_id = (int)$call['grant_id'];
+
+    if (!isset($collaboration_calls[$linked_grant_id])) {
+        $collaboration_calls[$linked_grant_id] = [];
+    }
+
+    $collaboration_calls[$linked_grant_id][] = $call;
+}
+
+// Escape output safely
 function e(mixed $value): string
 {
     return htmlspecialchars(
@@ -48,17 +90,23 @@ foreach ($grants as $grant) {
 
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
+
     <meta charset="UTF-8">
+
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
     <title>Available Grants | GrantConnect</title>
 
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+          rel="stylesheet">
 
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css"
+          rel="stylesheet">
 
     <style>
+
         :root {
             --primary: #173f73;
             --secondary: #2463a6;
@@ -176,7 +224,8 @@ foreach ($grants as $grant) {
             margin-bottom: 25px;
         }
 
-        .form-control, .form-select {
+        .form-control,
+        .form-select {
             min-height: 46px;
             border-radius: 9px;
         }
@@ -314,6 +363,85 @@ foreach ($grants as $grant) {
             margin-top: 12px;
         }
 
+        /* COLLABORATION OPPORTUNITY STYLING */
+
+        .collaboration-section {
+            background: #f0fdf7;
+            border: 1px solid #bbf7d0;
+            border-radius: 12px;
+            padding: 15px;
+            margin-top: 18px;
+        }
+
+        .collaboration-heading {
+            color: #166534;
+            font-weight: 800;
+            font-size: 15px;
+            margin-bottom: 7px;
+        }
+
+        .collaboration-intro {
+            color: #64748b;
+            font-size: 12px;
+            margin-bottom: 12px;
+        }
+
+        .collaboration-item {
+            background: white;
+            border: 1px solid #dcfce7;
+            border-radius: 9px;
+            padding: 13px;
+            margin-bottom: 10px;
+        }
+
+        .collaboration-item:last-child {
+            margin-bottom: 0;
+        }
+
+        .collaboration-title {
+            color: #173f73;
+            font-size: 14px;
+            font-weight: 750;
+            margin-bottom: 9px;
+        }
+
+        .collaboration-meta {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            color: #64748b;
+            font-size: 12px;
+            margin-bottom: 12px;
+        }
+
+        .collaboration-apply-btn {
+            display: block;
+            background: #16845b;
+            color: white;
+            text-decoration: none;
+            text-align: center;
+            padding: 10px;
+            border-radius: 8px;
+            font-size: 13px;
+            font-weight: 700;
+            transition: .2s;
+        }
+
+        .collaboration-apply-btn:hover {
+            background: #116b49;
+            color: white;
+        }
+
+        .no-collaboration {
+            background: #f8fafc;
+            border: 1px dashed #cbd5e1;
+            color: #64748b;
+            padding: 11px;
+            border-radius: 9px;
+            margin-top: 15px;
+            font-size: 12px;
+        }
+
         .empty-state {
             background: white;
             border-radius: 16px;
@@ -335,6 +463,7 @@ foreach ($grants as $grant) {
         }
 
         @media(max-width: 600px) {
+
             .hero {
                 padding: 27px 22px;
             }
@@ -347,27 +476,38 @@ foreach ($grants as $grant) {
                 padding: 22px 14px 40px;
             }
         }
+
     </style>
+
 </head>
 
 <body>
 
+<!-- NAVIGATION -->
 <nav class="navbar navbar-expand-lg">
+
     <div class="container-fluid">
 
         <a href="dashboard.php" class="brand">
             Grant<span>Connect</span>
         </a>
 
-        <button class="navbar-toggler" type="button"
-                data-bs-toggle="collapse" data-bs-target="#mainNav">
+        <button class="navbar-toggler"
+                type="button"
+                data-bs-toggle="collapse"
+                data-bs-target="#mainNav">
+
             <span class="navbar-toggler-icon"></span>
+
         </button>
 
         <div class="collapse navbar-collapse" id="mainNav">
+
             <div class="navbar-nav ms-auto align-items-lg-center gap-lg-3">
 
-                <a class="nav-link" href="dashboard.php">Dashboard</a>
+                <a class="nav-link" href="dashboard.php">
+                    Dashboard
+                </a>
 
                 <a class="nav-link active" href="view_grants.php">
                     Available Grants
@@ -382,18 +522,26 @@ foreach ($grants as $grant) {
                 </a>
 
                 <a class="nav-link" href="profile.php">
+
                     <i class="bi bi-person-circle"></i>
+
                     <?php echo e($user_name); ?>
+
                 </a>
 
             </div>
+
         </div>
+
     </div>
+
 </nav>
 
 <main class="page-container">
 
+    <!-- HERO SECTION -->
     <section class="hero">
+
         <h1>
             <i class="bi bi-mortarboard-fill me-2"></i>
             Explore Available Grants
@@ -402,13 +550,18 @@ foreach ($grants as $grant) {
         <p>
             Discover funding opportunities, support your research projects,
             and take the next step towards making your research ideas a reality.
+            You can also discover collaboration opportunities created by other researchers.
         </p>
+
     </section>
 
+    <!-- STATISTICS -->
     <div class="row">
 
         <div class="col-md-4">
+
             <div class="stat-card">
+
                 <div class="stat-icon">
                     <i class="bi bi-collection"></i>
                 </div>
@@ -417,11 +570,15 @@ foreach ($grants as $grant) {
                     <h3><?php echo $total_grants; ?></h3>
                     <small>Total listed grants</small>
                 </div>
+
             </div>
+
         </div>
 
         <div class="col-md-4">
+
             <div class="stat-card">
+
                 <div class="stat-icon">
                     <i class="bi bi-check-circle"></i>
                 </div>
@@ -430,11 +587,15 @@ foreach ($grants as $grant) {
                     <h3><?php echo $open_count; ?></h3>
                     <small>Open opportunities</small>
                 </div>
+
             </div>
+
         </div>
 
         <div class="col-md-4">
+
             <div class="stat-card">
+
                 <div class="stat-icon">
                     <i class="bi bi-search"></i>
                 </div>
@@ -443,46 +604,62 @@ foreach ($grants as $grant) {
                     <h3>Explore</h3>
                     <small>Find your next opportunity</small>
                 </div>
+
             </div>
+
         </div>
 
     </div>
 
+    <!-- SEARCH AND FILTER -->
     <section class="filter-panel">
 
         <div class="row g-3 align-items-end">
 
             <div class="col-md-8">
+
                 <label class="form-label fw-semibold">
                     Search grants
                 </label>
 
                 <div class="input-group">
+
                     <span class="input-group-text bg-white">
                         <i class="bi bi-search"></i>
                     </span>
 
-                    <input type="text" id="grantSearch"
-                           class="form-control"
-                           placeholder="Search by grant title or organisation...">
+                    <input
+                        type="text"
+                        id="grantSearch"
+                        class="form-control"
+                        placeholder="Search by grant title or organisation..."
+                    >
+
                 </div>
+
             </div>
 
             <div class="col-md-4">
+
                 <label class="form-label fw-semibold">
                     Filter by status
                 </label>
 
                 <select id="statusFilter" class="form-select">
+
                     <option value="all">All grants</option>
                     <option value="open">Open grants</option>
                     <option value="closed">Closed grants</option>
+
                 </select>
+
             </div>
 
         </div>
+
     </section>
 
+    <!-- GRANT LIST -->
     <div class="d-flex justify-content-between align-items-center mb-3">
 
         <h4 class="fw-bold mb-0">
@@ -502,6 +679,7 @@ foreach ($grants as $grant) {
             <?php foreach ($grants as $row): ?>
 
                 <?php
+
                     $status = trim((string)($row['status'] ?? 'Open'));
                     $status_lower = strtolower($status);
 
@@ -514,6 +692,7 @@ foreach ($grants as $grant) {
                     }
 
                     $deadline = $row['deadline'] ?? '';
+
                     $deadline_timestamp = $deadline
                         ? strtotime((string)$deadline)
                         : false;
@@ -528,6 +707,11 @@ foreach ($grants as $grant) {
                         (string)($row['title'] ?? '') . ' ' .
                         (string)($row['organization'] ?? '')
                     );
+
+                    $current_grant_id = (int)$row['grant_id'];
+
+                    $grant_calls = $collaboration_calls[$current_grant_id] ?? [];
+
                 ?>
 
                 <div class="col-lg-4 col-md-6 grant-item"
@@ -536,10 +720,14 @@ foreach ($grants as $grant) {
 
                     <div class="grant-card">
 
+                        <!-- GRANT ICON -->
                         <div class="grant-icon">
+
                             <i class="bi bi-award-fill"></i>
+
                         </div>
 
+                        <!-- GRANT STATUS -->
                         <span class="status-badge <?php echo e($status_class); ?>">
 
                             <i class="bi bi-circle-fill me-1"
@@ -549,15 +737,25 @@ foreach ($grants as $grant) {
 
                         </span>
 
-                        <h5><?php echo e($row['title'] ?? ''); ?></h5>
+                        <!-- GRANT TITLE -->
+                        <h5>
+                            <?php echo e($row['title'] ?? ''); ?>
+                        </h5>
 
+                        <!-- ORGANIZATION -->
                         <div class="organization">
+
                             <i class="bi bi-building me-1"></i>
+
                             <?php echo e($row['organization'] ?? ''); ?>
+
                         </div>
 
+                        <!-- DESCRIPTION -->
                         <p class="description">
+
                             <?php
+
                                 $description = (string)($row['description'] ?? '');
 
                                 echo e(
@@ -565,9 +763,12 @@ foreach ($grants as $grant) {
                                     ? substr($description, 0, 145) . '...'
                                     : $description
                                 );
+
                             ?>
+
                         </p>
 
+                        <!-- GRANT DETAILS -->
                         <div class="grant-details">
 
                             <div class="detail-item">
@@ -578,7 +779,11 @@ foreach ($grants as $grant) {
                                 </span>
 
                                 <strong class="funding">
-                                    Ksh <?php echo number_format((float)($row['funding_amount'] ?? 0)); ?>
+
+                                    Ksh <?php echo number_format(
+                                        (float)($row['funding_amount'] ?? 0)
+                                    ); ?>
+
                                 </strong>
 
                             </div>
@@ -606,7 +811,9 @@ foreach ($grants as $grant) {
                                     </span>
 
                                     <strong>
+
                                         <?php
+
                                             $eligibility = (string)$row['eligibility'];
 
                                             echo e(
@@ -614,7 +821,9 @@ foreach ($grants as $grant) {
                                                 ? substr($eligibility, 0, 35) . '...'
                                                 : $eligibility
                                             );
+
                                         ?>
+
                                     </strong>
 
                                 </div>
@@ -623,12 +832,112 @@ foreach ($grants as $grant) {
 
                         </div>
 
+                        <!-- COLLABORATION OPPORTUNITIES -->
+                        <?php if (!empty($grant_calls)): ?>
+
+                            <div class="collaboration-section">
+
+                                <div class="collaboration-heading">
+
+                                    <i class="bi bi-people-fill me-2"></i>
+
+                                    Collaboration Opportunities
+
+                                </div>
+
+                                <p class="collaboration-intro">
+
+                                    Researchers have created collaboration
+                                    calls linked to this grant.
+
+                                </p>
+
+                                <?php foreach ($grant_calls as $call): ?>
+
+                                    <div class="collaboration-item">
+
+                                        <div class="collaboration-title">
+
+                                            <?php echo e($call['project_title']); ?>
+
+                                        </div>
+
+                                        <div class="collaboration-meta">
+
+                                            <span>
+
+                                                <i class="bi bi-person-circle me-1"></i>
+
+                                                <?php echo e(
+                                                    $call['researcher_name'] ?: 'Researcher'
+                                                ); ?>
+
+                                            </span>
+
+                                            <span>
+
+                                                <i class="bi bi-people me-1"></i>
+
+                                                <?php echo (int)$call['required_members']; ?>
+
+                                                members needed
+
+                                            </span>
+
+                                            <span>
+
+                                                <i class="bi bi-calendar-event me-1"></i>
+
+                                                Deadline:
+
+                                                <?php
+
+                                                    $call_deadline = strtotime(
+                                                        (string)$call['deadline']
+                                                    );
+
+                                                    echo $call_deadline
+                                                        ? e(date('d M Y', $call_deadline))
+                                                        : 'Not specified';
+
+                                                ?>
+
+                                            </span>
+
+                                        </div>
+
+                                        <a
+                                            href="apply_call.php?call_id=<?php echo (int)$call['call_id']; ?>"
+                                            class="collaboration-apply-btn"
+                                        >
+
+                                            <i class="bi bi-person-plus-fill me-1"></i>
+
+                                            Apply for Collaboration
+
+                                        </a>
+
+                                    </div>
+
+                                <?php endforeach; ?>
+
+                            </div>
+
+                        <?php else: ?>
+
+
+                        <?php endif; ?>
+
+                        <!-- ORIGINAL GRANT APPLICATION BUTTON -->
                         <?php if ($is_open): ?>
 
-                            <a class="apply-btn"
-                               href="apply_grant.php?grant_id=<?php echo (int)$row['grant_id']; ?>">
+                            <a
+                                class="apply-btn"
+                                href="apply_grant.php?grant_id=<?php echo (int)$row['grant_id']; ?>"
+                            >
 
-                                Apply Now
+                                Apply for Grant
+
                                 <i class="bi bi-arrow-right ms-1"></i>
 
                             </a>
@@ -636,12 +945,15 @@ foreach ($grants as $grant) {
                         <?php else: ?>
 
                             <span class="apply-disabled">
-                                Applications Closed
+
+                                Grant Applications Closed
+
                             </span>
 
                         <?php endif; ?>
 
                     </div>
+
                 </div>
 
             <?php endforeach; ?>
@@ -649,6 +961,7 @@ foreach ($grants as $grant) {
         <?php else: ?>
 
             <div class="col-12">
+
                 <div class="empty-state">
 
                     <i class="bi bi-folder2-open"></i>
@@ -663,10 +976,12 @@ foreach ($grants as $grant) {
                     </p>
 
                 </div>
+
             </div>
 
         <?php endif; ?>
 
+        <!-- NO SEARCH RESULTS -->
         <div class="col-12 d-none" id="noSearchResults">
 
             <div class="empty-state">
@@ -687,12 +1002,14 @@ foreach ($grants as $grant) {
 
     </div>
 
+    <!-- BACK TO DASHBOARD -->
     <div class="mt-4">
 
         <a href="dashboard.php"
            class="btn btn-outline-primary rounded-pill px-4">
 
             <i class="bi bi-arrow-left me-1"></i>
+
             Back to Dashboard
 
         </a>
@@ -701,6 +1018,7 @@ foreach ($grants as $grant) {
 
 </main>
 
+<!-- FOOTER -->
 <footer>
 
     &copy; <?php echo date('Y'); ?> GrantConnect |
@@ -714,6 +1032,7 @@ foreach ($grants as $grant) {
 <script>
 
     const searchInput = document.getElementById('grantSearch');
+
     const statusFilter = document.getElementById('statusFilter');
 
     const grantItems = document.querySelectorAll('.grant-item');
@@ -733,6 +1052,7 @@ foreach ($grants as $grant) {
         grantItems.forEach(function(item) {
 
             const searchText = item.dataset.search || '';
+
             const status = item.dataset.status || '';
 
             const matchesSearch = searchText.includes(searchValue);

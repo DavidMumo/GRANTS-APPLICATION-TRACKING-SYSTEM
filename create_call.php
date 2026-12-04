@@ -9,7 +9,8 @@ if (!isset($_SESSION['user_id'])) {
     exit();
 }
 
-$created_by = (int) $_SESSION['user_id'];
+$user_id = (int) $_SESSION['user_id'];
+$created_by = $user_id;
 
 $message = "";
 $message_type = "";
@@ -20,6 +21,70 @@ $description = "";
 $required_skills = "";
 $required_members = "";
 $deadline = "";
+
+// Get the grant application ID
+$grant_application_id = filter_input(
+    INPUT_GET,
+    'grant_application_id',
+    FILTER_VALIDATE_INT
+);
+
+// Also accept the ID submitted through the form
+if ($_SERVER["REQUEST_METHOD"] === "POST") {
+    $grant_application_id = filter_input(
+        INPUT_POST,
+        'grant_application_id',
+        FILTER_VALIDATE_INT
+    );
+}
+
+// Validate the application ID
+if (!$grant_application_id || $grant_application_id < 1) {
+    die("Invalid or missing grant application. Please submit a grant application first.");
+}
+
+// Confirm that this grant application belongs to the logged-in researcher
+$application_sql = "
+    SELECT
+        ga.application_id,
+        ga.user_id,
+        ga.grant_id,
+        ga.status,
+        g.title,
+        g.organization
+    FROM grant_applications ga
+    INNER JOIN grants g ON ga.grant_id = g.grant_id
+    WHERE ga.application_id = ?
+      AND ga.user_id = ?
+    LIMIT 1
+";
+
+$application_stmt = mysqli_prepare($conn, $application_sql);
+
+if (!$application_stmt) {
+    die("Database error while checking the grant application.");
+}
+
+mysqli_stmt_bind_param(
+    $application_stmt,
+    "ii",
+    $grant_application_id,
+    $user_id
+);
+
+mysqli_stmt_execute($application_stmt);
+
+$application_result = mysqli_stmt_get_result($application_stmt);
+$application = mysqli_fetch_assoc($application_result);
+
+mysqli_stmt_close($application_stmt);
+
+if (!$application) {
+    die("The selected grant application does not exist or does not belong to your account.");
+}
+
+// Pre-fill the project title using the grant title
+$project_title = $application['title'] ?? "";
 
 // Process collaboration call submission
 if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
@@ -54,6 +119,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
         $message_type = "danger";
 
     } elseif (
+        !preg_match('/^\d{4}-\d{2}-\d{2}$/', $deadline) ||
         strtotime($deadline) === false ||
         $deadline < date("Y-m-d")
     ) {
@@ -63,21 +129,34 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
 
     } else {
 
-        // Insert using a prepared statement
-        $sql = "INSERT INTO collaboration_calls
-                (created_by, project_title, research_area, description,
-                 required_skills, required_members, deadline)
-                VALUES (?, ?, ?, ?, ?, ?, ?)";
+        $members = (int)$required_members;
+
+        // Insert the collaboration call and link it to the grant application
+        $sql = "
+            INSERT INTO collaboration_calls
+            (
+                grant_application_id,
+                user_id,
+                created_by,
+                project_title,
+                research_area,
+                description,
+                required_skills,
+                required_members,
+                deadline
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ";
 
         $stmt = mysqli_prepare($conn, $sql);
 
         if ($stmt) {
 
-            $members = (int)$required_members;
-
             mysqli_stmt_bind_param(
                 $stmt,
-                "issssis",
+                "iiissssis",
+                $grant_application_id,
+                $user_id,
                 $created_by,
                 $project_title,
                 $research_area,
@@ -89,24 +168,26 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
 
             if (mysqli_stmt_execute($stmt)) {
 
-                $message = "Your collaboration call has been created successfully!";
-                $message_type = "success";
+                $new_call_id = mysqli_insert_id($conn);
 
-                // Clear the form after successful submission
-                $project_title = "";
-                $research_area = "";
-                $description = "";
-                $required_skills = "";
-                $required_members = "";
-                $deadline = "";
+                mysqli_stmt_close($stmt);
+
+                // Redirect to avoid duplicate submission on page refresh
+                header(
+                    "Location: view_calls.php?created=1&call_id=" .
+                    $new_call_id
+                );
+                exit();
 
             } else {
 
-                $message = "Unable to create the collaboration call. Please try again.";
-                $message_type = "danger";
-            }
+                $message = "Unable to create the collaboration call. " .
+                    mysqli_stmt_error($stmt);
 
-            mysqli_stmt_close($stmt);
+                $message_type = "danger";
+
+                mysqli_stmt_close($stmt);
+            }
 
         } else {
 
@@ -114,6 +195,16 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
             $message_type = "danger";
         }
     }
+}
+
+// Escape output safely
+function e(mixed $value): string
+{
+    return htmlspecialchars(
+        (string)($value ?? ''),
+        ENT_QUOTES,
+        'UTF-8'
+    );
 }
 ?>
 
@@ -145,7 +236,6 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
             color: #25344a;
         }
 
-        /* Navigation bar */
         .top-navbar {
             background: #142c50;
             padding: 16px 0;
@@ -179,14 +269,12 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
             color: #142c50;
         }
 
-        /* Main container */
         .main-container {
             max-width: 900px;
             margin: 45px auto;
             padding: 0 18px;
         }
 
-        /* Form card */
         .form-card {
             background: white;
             border-radius: 16px;
@@ -226,6 +314,18 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
 
         .form-body {
             padding: 35px;
+        }
+
+        .linked-grant {
+            background: #eff8ff;
+            border: 1px solid #cfe5fb;
+            padding: 17px 20px;
+            border-radius: 10px;
+            margin-bottom: 28px;
+        }
+
+        .linked-grant strong {
+            color: #142c50;
         }
 
         .section-heading {
@@ -352,15 +452,14 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
             GrantConnect
         </a>
 
-        <a href="dashboard.php" class="nav-back">
+        <a href="view_grants.php" class="nav-back">
             <i class="bi bi-arrow-left"></i>
-            Dashboard
+            Available Grants
         </a>
 
     </div>
 
 </nav>
-
 
 <!-- MAIN CONTENT -->
 <div class="main-container">
@@ -383,18 +482,35 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
 
         </div>
 
-
         <!-- FORM BODY -->
         <div class="form-body">
 
+            <div class="linked-grant">
+
+                <div class="mb-1">
+                    <i class="bi bi-link-45deg me-2"></i>
+                    <strong>Linked Grant Application</strong>
+                </div>
+
+                <div>
+                    <?php echo e($application['title']); ?>
+                </div>
+
+                <small class="text-muted">
+                    Application reference:
+                    #<?php echo (int)$grant_application_id; ?>
+                </small>
+
+            </div>
+
             <?php if ($message !== ""): ?>
 
-                <div class="alert alert-<?php echo htmlspecialchars($message_type); ?> alert-dismissible fade show"
+                <div class="alert alert-<?php echo e($message_type); ?> alert-dismissible fade show"
                      role="alert">
 
                     <i class="bi bi-info-circle-fill me-2"></i>
 
-                    <?php echo htmlspecialchars($message); ?>
+                    <?php echo e($message); ?>
 
                     <button type="button"
                             class="btn-close"
@@ -405,10 +521,13 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
 
             <?php endif; ?>
 
-
             <form method="POST"
-                  action=""
+                  action="create_call.php"
                   id="collaborationForm">
+
+                <input type="hidden"
+                       name="grant_application_id"
+                       value="<?php echo (int)$grant_application_id; ?>">
 
                 <!-- PROJECT INFORMATION -->
                 <div class="section-heading">
@@ -417,7 +536,6 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
                     Project Information
 
                 </div>
-
 
                 <div class="mb-4">
 
@@ -430,13 +548,12 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
                         name="project_title"
                         class="form-control"
                         placeholder="Enter your research project title"
-                        value="<?php echo htmlspecialchars($project_title); ?>"
-                        maxlength="255"
+                        value="<?php echo e($project_title); ?>"
+                        maxlength="200"
                         required
                     >
 
                 </div>
-
 
                 <div class="mb-4">
 
@@ -449,12 +566,11 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
                         name="research_area"
                         class="form-control"
                         placeholder="e.g. Information Technology, Agriculture, Health"
-                        value="<?php echo htmlspecialchars($research_area); ?>"
+                        value="<?php echo e($research_area); ?>"
                         required
                     >
 
                 </div>
-
 
                 <div class="mb-4">
 
@@ -467,14 +583,13 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
                         class="form-control"
                         placeholder="Describe your project, research objectives and what you intend to achieve..."
                         required
-                    ><?php echo htmlspecialchars($description); ?></textarea>
+                    ><?php echo e($description); ?></textarea>
 
                     <div class="field-hint">
                         Provide enough information to help potential collaborators understand your project.
                     </div>
 
                 </div>
-
 
                 <!-- COLLABORATION REQUIREMENTS -->
                 <div class="section-heading mt-5">
@@ -483,7 +598,6 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
                     Collaboration Requirements
 
                 </div>
-
 
                 <div class="mb-4">
 
@@ -496,14 +610,13 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
                         class="form-control"
                         placeholder="List the skills, qualifications or experience required from collaborators..."
                         required
-                    ><?php echo htmlspecialchars($required_skills); ?></textarea>
+                    ><?php echo e($required_skills); ?></textarea>
 
                     <div class="field-hint">
                         Example: PHP, MySQL, Data Analysis, Research Writing, Machine Learning.
                     </div>
 
                 </div>
-
 
                 <div class="row">
 
@@ -520,7 +633,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
                             placeholder="e.g. 4"
                             min="1"
                             step="1"
-                            value="<?php echo htmlspecialchars($required_members); ?>"
+                            value="<?php echo e($required_members); ?>"
                             required
                         >
 
@@ -529,7 +642,6 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
                         </div>
 
                     </div>
-
 
                     <div class="col-md-6 mb-4">
 
@@ -542,7 +654,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
                             name="deadline"
                             class="form-control"
                             min="<?php echo date('Y-m-d'); ?>"
-                            value="<?php echo htmlspecialchars($deadline); ?>"
+                            value="<?php echo e($deadline); ?>"
                             required
                         >
 
@@ -553,7 +665,6 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
                     </div>
 
                 </div>
-
 
                 <!-- FORM ACTIONS -->
                 <div class="action-buttons d-flex flex-wrap gap-3 mt-4">
@@ -569,8 +680,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
 
                     </button>
 
-
-                    <a href="dashboard.php"
+                    <a href="view_grants.php"
                        class="btn btn-outline-secondary cancel-btn">
 
                         <i class="bi bi-x-circle me-2"></i>
@@ -584,21 +694,20 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
 
         </div>
 
-
         <!-- FOOTER -->
         <div class="form-footer">
 
             <i class="bi bi-shield-check me-2"></i>
 
             Your collaboration call will be published for eligible researchers
-            to view and apply.
+            to view and apply. It will remain linked to the grant application
+            that initiated it.
 
         </div>
 
     </div>
 
 </div>
-
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 
