@@ -5,7 +5,6 @@ ini_set('display_errors', 1);
 
 session_start();
 include("db_connect.php");
-include("navbar.php");
 
 // Only administrators can access this page
 if(!isset($_SESSION['user_id']))
