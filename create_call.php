@@ -9,7 +9,7 @@ if (!isset($_SESSION['user_id'])) {
     exit();
 }
 
-$user_id = (int) $_SESSION['user_id'];
+$user_id = (int)$_SESSION['user_id'];
 $created_by = $user_id;
 
 $message = "";
@@ -22,74 +22,129 @@ $required_skills = "";
 $required_members = "";
 $deadline = "";
 
-// Get the grant application ID
-$grant_application_id = filter_input(
-    INPUT_GET,
-    'grant_application_id',
-    FILTER_VALIDATE_INT
-);
+$grant = null;
+$grant_id = 0;
+$grant_application_id = null;
 
-// Also accept the ID submitted through the form
+// Read IDs from GET or POST
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
-    $grant_application_id = filter_input(
+    $grant_id = filter_input(
+        INPUT_POST,
+        'grant_id',
+        FILTER_VALIDATE_INT
+    );
+
+    $posted_application_id = filter_input(
         INPUT_POST,
         'grant_application_id',
         FILTER_VALIDATE_INT
     );
+
+    if ($posted_application_id && $posted_application_id > 0) {
+        $grant_application_id = $posted_application_id;
+    }
+} else {
+    $grant_id = filter_input(
+        INPUT_GET,
+        'grant_id',
+        FILTER_VALIDATE_INT
+    );
+
+    $get_application_id = filter_input(
+        INPUT_GET,
+        'grant_application_id',
+        FILTER_VALIDATE_INT
+    );
+
+    if ($get_application_id && $get_application_id > 0) {
+        $grant_application_id = $get_application_id;
+    }
 }
 
-// Validate the application ID
-if (!$grant_application_id || $grant_application_id < 1) {
-    die("Invalid or missing grant application. Please submit a grant application first.");
+// If an old application ID was supplied, verify ownership
+// and obtain its associated grant ID.
+if ($grant_application_id !== null) {
+
+    $application_sql = "
+        SELECT
+            ga.application_id,
+            ga.grant_id,
+            g.title,
+            g.organization
+        FROM grant_applications ga
+        INNER JOIN grants g ON ga.grant_id = g.grant_id
+        WHERE ga.application_id = ?
+          AND ga.user_id = ?
+        LIMIT 1
+    ";
+
+    $application_stmt = mysqli_prepare($conn, $application_sql);
+
+    if (!$application_stmt) {
+        die("Database error while checking the grant application.");
+    }
+
+    mysqli_stmt_bind_param(
+        $application_stmt,
+        "ii",
+        $grant_application_id,
+        $user_id
+    );
+
+    mysqli_stmt_execute($application_stmt);
+
+    $application_result = mysqli_stmt_get_result($application_stmt);
+    $application = mysqli_fetch_assoc($application_result);
+
+    mysqli_stmt_close($application_stmt);
+
+    if (!$application) {
+        die("The selected grant application does not exist or does not belong to your account.");
+    }
+
+    // Use the grant connected to the verified application.
+    $grant_id = (int)$application['grant_id'];
 }
 
-// Confirm that this grant application belongs to the logged-in researcher
-$application_sql = "
-    SELECT
-        ga.application_id,
-        ga.user_id,
-        ga.grant_id,
-        ga.status,
-        g.title,
-        g.organization
-    FROM grant_applications ga
-    INNER JOIN grants g ON ga.grant_id = g.grant_id
-    WHERE ga.application_id = ?
-      AND ga.user_id = ?
-    LIMIT 1
-";
-
-$application_stmt = mysqli_prepare($conn, $application_sql);
-
-if (!$application_stmt) {
-    die("Database error while checking the grant application.");
+// Validate the selected grant
+if (!$grant_id || $grant_id < 1) {
+    die("Invalid or missing grant selection.");
 }
 
-mysqli_stmt_bind_param(
-    $application_stmt,
-    "ii",
-    $grant_application_id,
-    $user_id
+// Load grant details
+$grant_stmt = mysqli_prepare(
+    $conn,
+    "SELECT grant_id, title, organization, status
+     FROM grants
+     WHERE grant_id = ?
+     LIMIT 1"
 );
 
-mysqli_stmt_execute($application_stmt);
-
-$application_result = mysqli_stmt_get_result($application_stmt);
-$application = mysqli_fetch_assoc($application_result);
-
-mysqli_stmt_close($application_stmt);
-
-if (!$application) {
-    die("The selected grant application does not exist or does not belong to your account.");
+if (!$grant_stmt) {
+    die("Database error while retrieving grant details.");
 }
 
-// Pre-fill the project title using the grant title
-$project_title = $application['title'] ?? "";
+mysqli_stmt_bind_param($grant_stmt, "i", $grant_id);
+mysqli_stmt_execute($grant_stmt);
+
+$grant_result = mysqli_stmt_get_result($grant_stmt);
+$grant = mysqli_fetch_assoc($grant_result);
+
+mysqli_stmt_close($grant_stmt);
+
+if (!$grant) {
+    die("The selected grant could not be found.");
+}
+
+// Pre-fill project title using the grant title
+$project_title = $grant['title'] ?? "";
 
 // Process collaboration call submission
-if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
+if (
+    $_SERVER["REQUEST_METHOD"] === "POST" &&
+    isset($_POST['create_call'])
+) {
 
-    // Collect and trim form data
     $project_title = trim($_POST['project_title'] ?? "");
     $research_area = trim($_POST['research_area'] ?? "");
     $description = trim($_POST['description'] ?? "");
@@ -97,7 +152,6 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
     $required_members = trim($_POST['required_members'] ?? "");
     $deadline = trim($_POST['deadline'] ?? "");
 
-    // Validate required fields
     if (
         $project_title === "" ||
         $research_area === "" ||
@@ -120,7 +174,11 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
 
     } elseif (
         !preg_match('/^\d{4}-\d{2}-\d{2}$/', $deadline) ||
-        strtotime($deadline) === false ||
+        !checkdate(
+            (int)substr($deadline, 5, 2),
+            (int)substr($deadline, 8, 2),
+            (int)substr($deadline, 0, 4)
+        ) ||
         $deadline < date("Y-m-d")
     ) {
 
@@ -131,11 +189,20 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
 
         $members = (int)$required_members;
 
-        // Insert the collaboration call and link it to the grant application
+        /*
+         * A new collaboration call can exist before a grant application.
+         *
+         * grant_application_id is therefore NULL for the new workflow.
+         * grant_id connects the call directly to the selected grant.
+         *
+         * If an older application ID was supplied, it is retained.
+         */
+
         $sql = "
             INSERT INTO collaboration_calls
             (
                 grant_application_id,
+                grant_id,
                 user_id,
                 created_by,
                 project_title,
@@ -145,7 +212,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
                 required_members,
                 deadline
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ";
 
         $stmt = mysqli_prepare($conn, $sql);
@@ -154,8 +221,9 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
 
             mysqli_stmt_bind_param(
                 $stmt,
-                "iiissssis",
+                "iiiissssis",
                 $grant_application_id,
+                $grant_id,
                 $user_id,
                 $created_by,
                 $project_title,
@@ -172,11 +240,14 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['create_call'])) {
 
                 mysqli_stmt_close($stmt);
 
-                // Redirect to avoid duplicate submission on page refresh
+                // Return to the grant application PDF upload step
                 header(
-                    "Location: view_calls.php?created=1&call_id=" .
+                    "Location: apply_grant.php?grant_id=" .
+                    $grant_id .
+                    "&step=upload&call_created=1&call_id=" .
                     $new_call_id
                 );
+
                 exit();
 
             } else {
@@ -220,11 +291,9 @@ function e(mixed $value): string
 
     <title>Create Collaboration Call | GrantConnect</title>
 
-    <!-- Bootstrap CSS -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
           rel="stylesheet">
 
-    <!-- Bootstrap Icons -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css"
           rel="stylesheet">
 
@@ -407,7 +476,6 @@ function e(mixed $value): string
         }
 
         @media (max-width: 576px) {
-
             .main-container {
                 margin: 25px auto;
             }
@@ -442,7 +510,6 @@ function e(mixed $value): string
 
 <body>
 
-<!-- NAVIGATION -->
 <nav class="top-navbar">
 
     <div class="container d-flex justify-content-between align-items-center">
@@ -461,12 +528,10 @@ function e(mixed $value): string
 
 </nav>
 
-<!-- MAIN CONTENT -->
 <div class="main-container">
 
     <div class="form-card">
 
-        <!-- HEADER -->
         <div class="form-header">
 
             <div class="header-icon">
@@ -482,23 +547,22 @@ function e(mixed $value): string
 
         </div>
 
-        <!-- FORM BODY -->
         <div class="form-body">
 
             <div class="linked-grant">
 
                 <div class="mb-1">
                     <i class="bi bi-link-45deg me-2"></i>
-                    <strong>Linked Grant Application</strong>
+                    <strong>Linked Grant</strong>
                 </div>
 
                 <div>
-                    <?php echo e($application['title']); ?>
+                    <?php echo e($grant['title']); ?>
                 </div>
 
                 <small class="text-muted">
-                    Application reference:
-                    #<?php echo (int)$grant_application_id; ?>
+                    Organization:
+                    <?php echo e($grant['organization']); ?>
                 </small>
 
             </div>
@@ -526,10 +590,15 @@ function e(mixed $value): string
                   id="collaborationForm">
 
                 <input type="hidden"
-                       name="grant_application_id"
-                       value="<?php echo (int)$grant_application_id; ?>">
+                       name="grant_id"
+                       value="<?php echo (int)$grant_id; ?>">
 
-                <!-- PROJECT INFORMATION -->
+                <?php if ($grant_application_id !== null): ?>
+                    <input type="hidden"
+                           name="grant_application_id"
+                           value="<?php echo (int)$grant_application_id; ?>">
+                <?php endif; ?>
+
                 <div class="section-heading">
 
                     <i class="bi bi-file-earmark-text"></i>
@@ -567,6 +636,7 @@ function e(mixed $value): string
                         class="form-control"
                         placeholder="e.g. Information Technology, Agriculture, Health"
                         value="<?php echo e($research_area); ?>"
+                        maxlength="150"
                         required
                     >
 
@@ -591,7 +661,6 @@ function e(mixed $value): string
 
                 </div>
 
-                <!-- COLLABORATION REQUIREMENTS -->
                 <div class="section-heading mt-5">
 
                     <i class="bi bi-person-check-fill"></i>
@@ -666,7 +735,6 @@ function e(mixed $value): string
 
                 </div>
 
-                <!-- FORM ACTIONS -->
                 <div class="action-buttons d-flex flex-wrap gap-3 mt-4">
 
                     <button
@@ -680,11 +748,11 @@ function e(mixed $value): string
 
                     </button>
 
-                    <a href="view_grants.php"
+                    <a href="apply_grant.php?grant_id=<?php echo (int)$grant_id; ?>"
                        class="btn btn-outline-secondary cancel-btn">
 
-                        <i class="bi bi-x-circle me-2"></i>
-                        Cancel
+                        <i class="bi bi-arrow-left me-2"></i>
+                        Back to Grant Application
 
                     </a>
 
@@ -694,14 +762,12 @@ function e(mixed $value): string
 
         </div>
 
-        <!-- FOOTER -->
         <div class="form-footer">
 
             <i class="bi bi-shield-check me-2"></i>
 
             Your collaboration call will be published for eligible researchers
-            to view and apply. It will remain linked to the grant application
-            that initiated it.
+            to view and apply. It will be linked directly to the selected grant.
 
         </div>
 

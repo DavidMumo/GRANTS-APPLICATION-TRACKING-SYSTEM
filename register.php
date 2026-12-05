@@ -1,22 +1,51 @@
 
 <?php
 session_start();
-include("db_connect.php");
+require_once("db_connect.php");
 
 $message = "";
 $message_type = "";
 
+// Corrected: explicitly declare the parameter type
+function e(mixed $value): string
+{
+    return htmlspecialchars(
+        (string)($value ?? ''),
+        ENT_QUOTES,
+        'UTF-8'
+    );
+}
+
+// Preserve submitted values when registration has errors
+$full_name = trim($_POST['full_name'] ?? '');
+$email = trim($_POST['email'] ?? '');
+$phone_number = trim($_POST['phone_number'] ?? '');
+$institution = trim($_POST['institution'] ?? '');
+$orcid_link = trim($_POST['orcid_link'] ?? '');
+$linkedin_link = trim($_POST['linkedin_link'] ?? '');
+$bio = trim($_POST['bio'] ?? '');
+$specialization = trim($_POST['specialization'] ?? '');
+$highest_degree = trim($_POST['highest_degree'] ?? '');
+$role = trim($_POST['role'] ?? 'Researcher');
+
+$degree_options = [
+    "Certificate",
+    "Diploma",
+    "Bachelor's Degree",
+    "Postgraduate Diploma",
+    "Master's Degree",
+    "PhD / Doctorate",
+    "Other"
+];
+
 if (isset($_POST['register'])) {
 
-    $full_name = trim($_POST['full_name'] ?? '');
-    $email = trim($_POST['email'] ?? '');
-    $phone_number = trim($_POST['phone_number'] ?? '');
-    $institution = trim($_POST['institution'] ?? '');
     $password = $_POST['password'] ?? '';
-    $role = trim($_POST['role'] ?? '');
 
-    // Only Researchers can register publicly.
-    // Administrator accounts must be created securely by an admin.
+    // Count biography words
+    $bio_words = $bio === ''
+        ? 0
+        : count(preg_split('/\s+/u', $bio, -1, PREG_SPLIT_NO_EMPTY));
 
     // Validate required fields
     if (
@@ -25,28 +54,84 @@ if (isset($_POST['register'])) {
         $phone_number === "" ||
         $institution === "" ||
         $password === "" ||
-        $role === ""
+        $specialization === "" ||
+        $highest_degree === ""
     ) {
+
         $message = "Please complete all required fields.";
         $message_type = "error";
-    }
-    elseif ($role !== "Researcher") {
+
+    } elseif ($role !== "Researcher") {
+
         $message = "Invalid role selected. Public registration is for Researchers only.";
         $message_type = "error";
-    }
-    elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+
+    } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+
         $message = "Please enter a valid email address.";
         $message_type = "error";
-    }
-    elseif (!preg_match('/^[0-9]{10}$/', $phone_number)) {
+
+    } elseif (!preg_match('/^[0-9]{10}$/', $phone_number)) {
+
         $message = "Phone number must contain exactly 10 digits.";
         $message_type = "error";
-    }
-    elseif (strlen($password) < 6) {
+
+    } elseif (strlen($password) < 6) {
+
         $message = "Password must contain at least 6 characters.";
         $message_type = "error";
-    }
-    else {
+
+    } elseif (strlen($full_name) > 150) {
+
+        $message = "Full name is too long.";
+        $message_type = "error";
+
+    } elseif (strlen($specialization) > 150) {
+
+        $message = "Area of specialization must not exceed 150 characters.";
+        $message_type = "error";
+
+    } elseif (!in_array($highest_degree, $degree_options, true)) {
+
+        $message = "Please select a valid highest degree.";
+        $message_type = "error";
+
+    } elseif ($bio_words > 100) {
+
+        $message = "Your biography must not exceed 100 words. You entered " . $bio_words . " words.";
+        $message_type = "error";
+
+    } elseif (
+        $orcid_link !== "" &&
+        (
+            !filter_var($orcid_link, FILTER_VALIDATE_URL) ||
+            !in_array(
+                strtolower(parse_url($orcid_link, PHP_URL_SCHEME) ?? ''),
+                ['http', 'https'],
+                true
+            )
+        )
+    ) {
+
+        $message = "Please enter a valid ORCID profile URL beginning with http:// or https://.";
+        $message_type = "error";
+
+    } elseif (
+        $linkedin_link !== "" &&
+        (
+            !filter_var($linkedin_link, FILTER_VALIDATE_URL) ||
+            !in_array(
+                strtolower(parse_url($linkedin_link, PHP_URL_SCHEME) ?? ''),
+                ['http', 'https'],
+                true
+            )
+        )
+    ) {
+
+        $message = "Please enter a valid LinkedIn profile URL beginning with http:// or https://.";
+        $message_type = "error";
+
+    } else {
 
         // Check whether email already exists
         $check = $conn->prepare(
@@ -54,12 +139,17 @@ if (isset($_POST['register'])) {
         );
 
         if (!$check) {
+
+            error_log("Registration email check failed: " . $conn->error);
+
             $message = "Unable to process registration. Please try again.";
             $message_type = "error";
+
         } else {
 
             $check->bind_param("s", $email);
             $check->execute();
+
             $result = $check->get_result();
 
             if ($result->num_rows > 0) {
@@ -69,20 +159,34 @@ if (isset($_POST['register'])) {
 
             } else {
 
-                // Hash password
+                // Hash password securely
                 $hashed_password = password_hash(
                     $password,
                     PASSWORD_DEFAULT
                 );
 
-                // Insert researcher into database
+                // Insert researcher and professional profile
                 $insert = $conn->prepare(
                     "INSERT INTO users
-                    (full_name, email, phone_number, institution, password, role)
-                    VALUES (?, ?, ?, ?, ?, ?)"
+                    (
+                        full_name,
+                        email,
+                        phone_number,
+                        institution,
+                        password,
+                        role,
+                        orcid_link,
+                        linkedin_link,
+                        bio,
+                        specialization,
+                        highest_degree
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                 );
 
                 if (!$insert) {
+
+                    error_log("Registration insert preparation failed: " . $conn->error);
 
                     $message = "Unable to prepare registration. Please try again.";
                     $message_type = "error";
@@ -90,13 +194,18 @@ if (isset($_POST['register'])) {
                 } else {
 
                     $insert->bind_param(
-                        "ssssss",
+                        "sssssssssss",
                         $full_name,
                         $email,
                         $phone_number,
                         $institution,
                         $hashed_password,
-                        $role
+                        $role,
+                        $orcid_link,
+                        $linkedin_link,
+                        $bio,
+                        $specialization,
+                        $highest_degree
                     );
 
                     if ($insert->execute()) {
@@ -107,7 +216,20 @@ if (isset($_POST['register'])) {
                         // Clear submitted form details
                         $_POST = [];
 
+                        $full_name = "";
+                        $email = "";
+                        $phone_number = "";
+                        $institution = "";
+                        $orcid_link = "";
+                        $linkedin_link = "";
+                        $bio = "";
+                        $specialization = "";
+                        $highest_degree = "";
+                        $role = "Researcher";
+
                     } else {
+
+                        error_log("Registration execution failed: " . $insert->error);
 
                         $message = "Registration failed. Please try again.";
                         $message_type = "error";
@@ -164,9 +286,9 @@ body {
 
 .register-container {
     width: 100%;
-    max-width: 1050px;
+    max-width: 1150px;
     display: grid;
-    grid-template-columns: 0.9fr 1.1fr;
+    grid-template-columns: 0.85fr 1.35fr;
     background: white;
     border-radius: 22px;
     overflow: hidden;
@@ -230,7 +352,7 @@ body {
 /* RIGHT REGISTRATION PANEL */
 
 .form-panel {
-    padding: 45px 55px;
+    padding: 45px 50px;
 }
 
 .form-heading {
@@ -249,6 +371,20 @@ body {
     margin-top: 8px;
 }
 
+.section-heading {
+    color: #1262a3;
+    font-size: 17px;
+    font-weight: 750;
+    margin-top: 28px;
+    margin-bottom: 18px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid #e5edf6;
+}
+
+.section-heading i {
+    margin-right: 8px;
+}
+
 .form-label {
     font-weight: 650;
     font-size: 13px;
@@ -257,12 +393,17 @@ body {
 }
 
 .form-control {
-    height: 49px;
+    min-height: 49px;
     border: 1px solid #dce4ef;
     border-radius: 10px;
     padding: 10px 14px;
     font-size: 14px;
     transition: 0.3s ease;
+}
+
+textarea.form-control {
+    min-height: 115px;
+    resize: vertical;
 }
 
 .form-control:focus {
@@ -296,7 +437,7 @@ select.form-control {
     border-radius: 10px;
     font-weight: 700;
     font-size: 15px;
-    margin-top: 10px;
+    margin-top: 20px;
     transition: 0.3s ease;
 }
 
@@ -333,6 +474,24 @@ select.form-control {
     color: #9aa7b8;
     font-size: 12px;
     margin-top: 25px;
+}
+
+.helper-text {
+    color: #8190a4;
+    font-size: 12px;
+    margin-top: 6px;
+}
+
+.word-counter {
+    text-align: right;
+    font-size: 12px;
+    color: #758397;
+    margin-top: 5px;
+}
+
+.word-counter.limit-reached {
+    color: #dc3545;
+    font-weight: 700;
 }
 
 @keyframes slideUp {
@@ -430,7 +589,6 @@ select.form-control {
 
     </div>
 
-
     <!-- REGISTRATION FORM -->
 
     <div class="form-panel">
@@ -446,99 +604,99 @@ select.form-control {
 
         </div>
 
-        <?php if ($message != ""): ?>
+        <?php if ($message !== ""): ?>
 
-            <div class="alert alert-<?php echo $message_type == 'success' ? 'success' : 'danger'; ?>">
-                <?php echo htmlspecialchars($message); ?>
+            <div class="alert alert-<?php echo $message_type === 'success' ? 'success' : 'danger'; ?>">
+
+                <i class="bi <?php echo $message_type === 'success' ? 'bi-check-circle-fill' : 'bi-exclamation-triangle-fill'; ?> me-2"></i>
+
+                <?php echo e($message); ?>
+
             </div>
 
         <?php endif; ?>
 
-
         <form method="POST" action="">
 
-            <!-- FULL NAME -->
+            <!-- BASIC INFORMATION -->
+
+            <h5 class="section-heading">
+                <i class="bi bi-person-circle"></i>
+                Basic Account Information
+            </h5>
 
             <div class="mb-3">
 
-                <label class="form-label">Full Name</label>
+                <label class="form-label">Full Name *</label>
 
                 <input
                     type="text"
                     name="full_name"
                     class="form-control"
                     placeholder="Enter your full name"
-                    autocomplete="off"
+                    value="<?php echo e($full_name); ?>"
+                    maxlength="150"
+                    autocomplete="name"
                     required
                 >
 
             </div>
 
-
-            <!-- EMAIL -->
-
             <div class="mb-3">
 
-                <label class="form-label">Email Address</label>
+                <label class="form-label">Email Address *</label>
 
                 <input
                     type="email"
                     name="email"
                     class="form-control"
-            
-                    autocomplete="off"
+                    placeholder="Enter your email address"
+                    value="<?php echo e($email); ?>"
+                    autocomplete="email"
                     required
                 >
 
             </div>
 
-
-            <!-- PHONE NUMBER -->
-
             <div class="mb-3">
 
-                <label class="form-label">Phone Number</label>
+                <label class="form-label">Phone Number *</label>
 
                 <input
                     type="tel"
                     name="phone_number"
                     class="form-control"
                     placeholder="0712345678"
+                    value="<?php echo e($phone_number); ?>"
                     maxlength="10"
                     minlength="10"
                     pattern="[0-9]{10}"
                     inputmode="numeric"
-                    autocomplete="off"
+                    autocomplete="tel"
                     title="Enter exactly 10 digits"
                     required
                 >
 
             </div>
 
-
-            <!-- INSTITUTION -->
-
             <div class="mb-3">
 
-                <label class="form-label">Institution</label>
+                <label class="form-label">Institution *</label>
 
                 <input
                     type="text"
                     name="institution"
                     class="form-control"
                     placeholder="Enter your institution"
-                    autocomplete="off"
+                    value="<?php echo e($institution); ?>"
                     required
                 >
 
             </div>
 
-
-            <!-- ROLE SELECTION -->
-
             <div class="mb-3">
 
-                <label class="form-label">Select Your Role</label>
+                <label class="form-label">Select Your Role *</label>
 
                 <select
                     name="role"
@@ -552,18 +710,155 @@ select.form-control {
 
                 </select>
 
-                <small class="text-muted">
-                    
+                <small class="helper-text">
+                    Public registration is currently available to Researchers only.
                 </small>
 
             </div>
 
+            <!-- PROFESSIONAL RESEARCH PROFILE -->
 
-            <!-- PASSWORD -->
+            <h5 class="section-heading">
+
+                <i class="bi bi-mortarboard-fill"></i>
+
+                Professional Research Profile
+
+            </h5>
 
             <div class="mb-3">
 
-                <label class="form-label">Password</label>
+                <label class="form-label">
+                    ORCID Profile Link
+                    <span class="text-muted">(Optional)</span>
+                </label>
+
+                <input
+                    type="url"
+                    name="orcid_link"
+                    class="form-control"
+                    placeholder="https://orcid.org/0000-0000-0000-0000"
+                    value="<?php echo e($orcid_link); ?>"
+                >
+
+                <small class="helper-text">
+                    Enter your ORCID researcher identification profile URL.
+                </small>
+
+            </div>
+
+            <div class="mb-3">
+
+                <label class="form-label">
+                    LinkedIn Profile Link
+                    <span class="text-muted">(Optional)</span>
+                </label>
+
+                <input
+                    type="url"
+                    name="linkedin_link"
+                    class="form-control"
+                    placeholder="https://www.linkedin.com/in/your-profile"
+                    value="<?php echo e($linkedin_link); ?>"
+                >
+
+                <small class="helper-text">
+                    Add your professional LinkedIn profile URL.
+                </small>
+
+            </div>
+
+            <div class="mb-3">
+
+                <label class="form-label">
+                    Biography
+                    <span class="text-muted">(Maximum 100 words)</span>
+                </label>
+
+                <textarea
+                    name="bio"
+                    id="bio"
+                    class="form-control"
+                    placeholder="Briefly describe your academic background, research interests, experience and professional achievements..."
+                    maxlength="2000"
+                ><?php echo e($bio); ?></textarea>
+
+                <div class="word-counter" id="wordCounter">
+                    0 / 100 words
+                </div>
+
+                <small class="helper-text">
+                    Write a short professional introduction about yourself.
+                </small>
+
+            </div>
+
+            <div class="mb-3">
+
+                <label class="form-label">
+                    Area of Specialization *
+                </label>
+
+                <input
+                    type="text"
+                    name="specialization"
+                    class="form-control"
+                    placeholder="e.g. Artificial Intelligence, Cybersecurity, Networking"
+                    value="<?php echo e($specialization); ?>"
+                    maxlength="150"
+                    required
+                >
+
+                <small class="helper-text">
+                    Specify your main academic or professional research area.
+                </small>
+
+            </div>
+
+            <div class="mb-3">
+
+                <label class="form-label">
+                    Highest Degree Attained *
+                </label>
+
+                <select
+                    name="highest_degree"
+                    class="form-control"
+                    required
+                >
+
+                    <option value="">Select your highest degree</option>
+
+                    <?php foreach ($degree_options as $degree): ?>
+
+                        <option
+                            value="<?php echo e($degree); ?>"
+                            <?php echo $highest_degree === $degree ? 'selected' : ''; ?>
+                        >
+
+                            <?php echo e($degree); ?>
+
+                        </option>
+
+                    <?php endforeach; ?>
+
+                </select>
+
+            </div>
+
+            <!-- PASSWORD -->
+
+            <h5 class="section-heading">
+
+                <i class="bi bi-shield-lock-fill"></i>
+
+                Account Security
+
+            </h5>
+
+            <div class="mb-3">
+
+                <label class="form-label">Password *</label>
 
                 <div class="input-group">
 
@@ -583,40 +878,45 @@ select.form-control {
                         type="button"
                         onclick="togglePassword()"
                     >
+
                         <i class="bi bi-eye" id="eyeIcon"></i>
+
                     </button>
 
                 </div>
 
             </div>
 
-
             <!-- REGISTER BUTTON -->
 
             <button
                 type="submit"
                 name="register"
+                value="1"
                 class="register-btn"
             >
 
                 <i class="bi bi-person-plus-fill me-2"></i>
+
                 Create Account
 
             </button>
 
         </form>
 
-
         <div class="login-link">
 
             Already have an account?
+
             <a href="login.php">Login here</a>
 
         </div>
 
         <div class="footer-note">
+
             © <?php echo date("Y"); ?> GrantConnect.
             Research opportunities made accessible.
+
         </div>
 
     </div>
@@ -625,9 +925,9 @@ select.form-control {
 
 </div>
 
-
 <script>
 
+// Show or hide password
 function togglePassword() {
 
     const password = document.getElementById("password");
@@ -636,18 +936,50 @@ function togglePassword() {
     if (password.type === "password") {
 
         password.type = "text";
+
         eyeIcon.classList.remove("bi-eye");
         eyeIcon.classList.add("bi-eye-slash");
 
     } else {
 
         password.type = "password";
+
         eyeIcon.classList.remove("bi-eye-slash");
         eyeIcon.classList.add("bi-eye");
 
     }
-
 }
+
+// Biography word counter
+const bioInput = document.getElementById("bio");
+const wordCounter = document.getElementById("wordCounter");
+
+function updateWordCounter() {
+
+    const text = bioInput.value.trim();
+
+    const words = text === ""
+        ? []
+        : text.split(/\s+/);
+
+    const count = words.length;
+
+    wordCounter.textContent = count + " / 100 words";
+
+    if (count > 100) {
+
+        wordCounter.classList.add("limit-reached");
+
+    } else {
+
+        wordCounter.classList.remove("limit-reached");
+
+    }
+}
+
+bioInput.addEventListener("input", updateWordCounter);
+
+updateWordCounter();
 
 </script>
 

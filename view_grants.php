@@ -1,7 +1,7 @@
 
 <?php
 session_start();
-include("db_connect.php");
+require_once("db_connect.php");
 
 // Ensure the user is logged in
 if (!isset($_SESSION['user_id'])) {
@@ -9,9 +9,12 @@ if (!isset($_SESSION['user_id'])) {
     exit();
 }
 
-$user_name = $_SESSION['full_name'] ?? $_SESSION['fullname'] ?? 'Researcher';
+// Get logged-in user's name
+$user_name = $_SESSION['full_name']
+    ?? $_SESSION['fullname']
+    ?? 'Researcher';
 
-// Fetch grants
+// Fetch all grants
 $sql = "SELECT * FROM grants ORDER BY date_created DESC";
 $result = mysqli_query($conn, $sql);
 
@@ -26,13 +29,14 @@ while ($row = mysqli_fetch_assoc($result)) {
     $grants[] = $row;
 }
 
-// Fetch active collaboration calls linked to grant applications
+// Fetch active collaboration calls linked to grants
 $collaboration_calls = [];
 
 $collaboration_sql = "
     SELECT
         cc.call_id,
         cc.grant_application_id,
+        cc.grant_id AS direct_grant_id,
         cc.project_title,
         cc.research_area,
         cc.description,
@@ -40,26 +44,42 @@ $collaboration_sql = "
         cc.required_members,
         cc.deadline,
         cc.created_by,
-        u.full_name AS researcher_name,
-        ga.grant_id
+        cc.user_id,
+
+        COALESCE(cc.grant_id, ga.grant_id) AS linked_grant_id,
+
+        COALESCE(u.full_name, 'Researcher') AS researcher_name
+
     FROM collaboration_calls cc
-    INNER JOIN grant_applications ga
+
+    LEFT JOIN grant_applications ga
         ON cc.grant_application_id = ga.application_id
+
     LEFT JOIN users u
-        ON cc.created_by = u.user_id
-    WHERE cc.deadline >= CURDATE()
+        ON u.user_id = COALESCE(
+            NULLIF(cc.created_by, 0),
+            cc.user_id
+        )
+
+    WHERE
+        (cc.deadline IS NULL OR cc.deadline >= CURDATE())
+        AND COALESCE(cc.grant_id, ga.grant_id) IS NOT NULL
+
     ORDER BY cc.date_created DESC
 ";
 
 $collaboration_result = mysqli_query($conn, $collaboration_sql);
 
 if (!$collaboration_result) {
-    die("Unable to retrieve collaboration opportunities: " . mysqli_error($conn));
+    die(
+        "Unable to retrieve collaboration opportunities: "
+        . mysqli_error($conn)
+    );
 }
 
 while ($call = mysqli_fetch_assoc($collaboration_result)) {
 
-    $linked_grant_id = (int)$call['grant_id'];
+    $linked_grant_id = (int)$call['linked_grant_id'];
 
     if (!isset($collaboration_calls[$linked_grant_id])) {
         $collaboration_calls[$linked_grant_id] = [];
@@ -82,6 +102,7 @@ function e(mixed $value): string
 $open_count = 0;
 
 foreach ($grants as $grant) {
+
     if (strtolower((string)($grant['status'] ?? '')) === 'open') {
         $open_count++;
     }
@@ -555,62 +576,7 @@ foreach ($grants as $grant) {
 
     </section>
 
-    <!-- STATISTICS -->
-    <div class="row">
-
-        <div class="col-md-4">
-
-            <div class="stat-card">
-
-                <div class="stat-icon">
-                    <i class="bi bi-collection"></i>
-                </div>
-
-                <div>
-                    <h3><?php echo $total_grants; ?></h3>
-                    <small>Total listed grants</small>
-                </div>
-
-            </div>
-
-        </div>
-
-        <div class="col-md-4">
-
-            <div class="stat-card">
-
-                <div class="stat-icon">
-                    <i class="bi bi-check-circle"></i>
-                </div>
-
-                <div>
-                    <h3><?php echo $open_count; ?></h3>
-                    <small>Open opportunities</small>
-                </div>
-
-            </div>
-
-        </div>
-
-        <div class="col-md-4">
-
-            <div class="stat-card">
-
-                <div class="stat-icon">
-                    <i class="bi bi-search"></i>
-                </div>
-
-                <div>
-                    <h3>Explore</h3>
-                    <small>Find your next opportunity</small>
-                </div>
-
-            </div>
-
-        </div>
-
-    </div>
-
+    
     <!-- SEARCH AND FILTER -->
     <section class="filter-panel">
 

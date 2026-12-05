@@ -23,12 +23,12 @@ if(isset($_POST['save']))
     $organization=mysqli_real_escape_string($conn,$_POST['organization']);
     $description=mysqli_real_escape_string($conn,$_POST['description']);
     $funding_amount=mysqli_real_escape_string($conn,$_POST['funding_amount']);
-    $deadline=$_POST['deadline'];
+    $deadline_date=$_POST['deadline_date'];
     $eligibility=mysqli_real_escape_string($conn,$_POST['eligibility']);
     $status=$_POST['status'];
 
     $sql="INSERT INTO grants
-    (title,organization,description,funding_amount,deadline,eligibility,status)
+    (title,organization,description,funding_amount,deadline_date,eligibility,status)
 
     VALUES
 
@@ -36,7 +36,7 @@ if(isset($_POST['save']))
     '$organization',
     '$description',
     '$funding_amount',
-    '$deadline',
+    '$deadline_date',
     '$eligibility',
     '$status')";
 
@@ -134,11 +134,11 @@ required>
 
 <div class="mb-3">
 
-<label>Deadline</label>
+<label>Deadline Date</label>
 
 <input
 type="date"
-name="deadline"
+name="deadline date"
 class="form-control"
 required>
 

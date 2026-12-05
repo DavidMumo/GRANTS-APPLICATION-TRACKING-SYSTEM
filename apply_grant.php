@@ -3,39 +3,52 @@
 session_start();
 require_once("db_connect.php");
 
-// Ensure the researcher is logged in
+// Ensure the user is logged in
 if (!isset($_SESSION['user_id'])) {
     header("Location: login.php");
     exit();
 }
 
 $user_id = (int) $_SESSION['user_id'];
-$message = "";
-$grant = null;
-$application_id = 0;
-$show_collaboration_prompt = false;
 
-// Validate grant ID
+$message = "";
+$message_type = "info";
+$show_success = false;
+
+// Retrieve and validate grant ID
 $grant_id = filter_input(INPUT_GET, 'grant_id', FILTER_VALIDATE_INT);
 
 if (!$grant_id || $grant_id < 1) {
-    die("Invalid or missing grant selection.");
+    die("Invalid or missing grant selection. Please return to Available Grants.");
 }
 
-// Fetch grant details
+// Fetch selected grant
 $stmt = mysqli_prepare(
     $conn,
     "SELECT * FROM grants WHERE grant_id = ? LIMIT 1"
 );
 
 if (!$stmt) {
-    die("Database error: Unable to retrieve grant details.");
+    error_log("Grant query preparation failed: " . mysqli_error($conn));
+    die("Unable to retrieve grant details. Please try again later.");
 }
 
 mysqli_stmt_bind_param($stmt, "i", $grant_id);
-mysqli_stmt_execute($stmt);
+
+if (!mysqli_stmt_execute($stmt)) {
+    error_log("Grant query execution failed: " . mysqli_stmt_error($stmt));
+    mysqli_stmt_close($stmt);
+    die("Unable to retrieve grant details. Please try again later.");
+}
 
 $result = mysqli_stmt_get_result($stmt);
+
+if (!$result) {
+    error_log("Grant result retrieval failed: " . mysqli_error($conn));
+    mysqli_stmt_close($stmt);
+    die("Unable to retrieve grant details.");
+}
+
 $grant = mysqli_fetch_assoc($result);
 
 mysqli_stmt_close($stmt);
@@ -44,12 +57,18 @@ if (!$grant) {
     die("The selected grant could not be found.");
 }
 
-// Check whether this page is displaying a successful submission
+// Determine current application step
+$step = $_GET['step'] ?? 'choice';
+
+if (!in_array($step, ['choice', 'upload'], true)) {
+    $step = 'choice';
+}
+
+// Check whether application was successfully submitted
 if (
     isset($_GET['submitted'], $_GET['application_id']) &&
     $_GET['submitted'] === '1'
 ) {
-
     $application_id = filter_input(
         INPUT_GET,
         'application_id',
@@ -58,7 +77,6 @@ if (
 
     if ($application_id && $application_id > 0) {
 
-        // Confirm that the application belongs to the logged-in researcher
         $check = mysqli_prepare(
             $conn,
             "SELECT application_id
@@ -79,13 +97,18 @@ if (
                 $grant_id
             );
 
-            mysqli_stmt_execute($check);
+            if (mysqli_stmt_execute($check)) {
 
-            $check_result = mysqli_stmt_get_result($check);
+                $check_result = mysqli_stmt_get_result($check);
 
-            if (mysqli_num_rows($check_result) === 1) {
-                $show_collaboration_prompt = true;
-                $message = "Your grant application has been submitted successfully!";
+                if (
+                    $check_result &&
+                    mysqli_num_rows($check_result) === 1
+                ) {
+                    $show_success = true;
+                    $message = "Your grant application has been submitted successfully!";
+                    $message_type = "success";
+                }
             }
 
             mysqli_stmt_close($check);
@@ -93,16 +116,42 @@ if (
     }
 }
 
-// Process grant application
+// Display collaboration call creation message
+if (
+    isset($_GET['call_created']) &&
+    $_GET['call_created'] === '1'
+) {
+    $message = "Your collaboration call has been created successfully. You can now upload your grant proposal.";
+    $message_type = "success";
+}
+
+// Process grant application PDF upload
 if (
     $_SERVER['REQUEST_METHOD'] === 'POST' &&
     isset($_POST['apply'])
 ) {
 
-    // Check that the grant is still open
-    if (strtolower(trim($grant['status'] ?? '')) !== 'open') {
+    // Validate submitted grant ID
+    $posted_grant_id = filter_input(
+        INPUT_POST,
+        'grant_id',
+        FILTER_VALIDATE_INT
+    );
+
+    if (
+        !$posted_grant_id ||
+        $posted_grant_id !== $grant_id
+    ) {
+
+        $message = "Invalid grant submission. Please try again.";
+        $message_type = "danger";
+
+    } elseif (
+        strtolower(trim($grant['status'] ?? '')) !== 'open'
+    ) {
 
         $message = "This grant is no longer open for applications.";
+        $message_type = "danger";
 
     } elseif (
         !isset($_FILES['proposal']) ||
@@ -110,12 +159,12 @@ if (
     ) {
 
         $message = "Please select a valid PDF proposal to upload.";
+        $message_type = "danger";
 
     } else {
 
         $file = $_FILES['proposal'];
 
-        // Maximum upload size: 10 MB
         $maximum_size = 10 * 1024 * 1024;
 
         $original_name = $file['name'];
@@ -125,122 +174,169 @@ if (
             pathinfo($original_name, PATHINFO_EXTENSION)
         );
 
-        // Verify uploaded file MIME type
-        $finfo = finfo_open(FILEINFO_MIME_TYPE);
-
-        if ($finfo === false) {
-
-            $mime_type = false;
-
-        } else {
-
-            $mime_type = finfo_file($finfo, $temporary_file);
-
-            // finfo_close() is intentionally omitted because
-            // it is deprecated in PHP 8.5.
-        }
-
-        if ($mime_type === false) {
-
-            $message = "Unable to verify the uploaded file. Please try again.";
-
-        } elseif (
-            $file_extension !== 'pdf' ||
-            $mime_type !== 'application/pdf'
+        // Check that the file is not empty
+        if (
+            !is_uploaded_file($temporary_file) ||
+            $file['size'] <= 0
         ) {
 
-            $message = "Only PDF proposal documents are accepted.";
+            $message = "The uploaded file is invalid or empty.";
+            $message_type = "danger";
 
         } elseif ($file['size'] > $maximum_size) {
 
             $message = "Your proposal exceeds the 10 MB upload limit.";
+            $message_type = "danger";
+
+        } elseif ($file_extension !== 'pdf') {
+
+            $message = "Only PDF proposal documents are accepted.";
+            $message_type = "danger";
 
         } else {
 
-            // Create uploads directory if it does not exist
-            $upload_directory = __DIR__ . DIRECTORY_SEPARATOR . "uploads";
+            // Detect actual MIME type
+            $mime_type = false;
 
+            if (class_exists('finfo')) {
+
+                $finfo = new finfo(FILEINFO_MIME_TYPE);
+
+                $mime_type = $finfo->file($temporary_file);
+
+                unset($finfo);
+            }
+
+            // Check PDF file signature
+            $file_handle = fopen($temporary_file, 'rb');
+
+            $file_signature = false;
+
+            if ($file_handle !== false) {
+
+                $file_signature = fread($file_handle, 5);
+
+                fclose($file_handle);
+            }
+
+            // Validate genuine PDF file
             if (
-                !is_dir($upload_directory) &&
-                !mkdir($upload_directory, 0755, true)
+                $mime_type !== 'application/pdf' ||
+                $file_signature !== '%PDF-'
             ) {
 
-                $message = "Unable to create the uploads directory.";
+                $message = "Upload rejected! Only genuine PDF documents are allowed.";
+                $message_type = "danger";
 
             } else {
 
-                // Generate a unique filename
-                $new_filename = "proposal_" . $user_id . "_" .
-                    bin2hex(random_bytes(8)) . ".pdf";
+                // Create uploads directory if it does not exist
+                $upload_directory = __DIR__ .
+                    DIRECTORY_SEPARATOR . "uploads";
 
-                $destination = $upload_directory .
-                    DIRECTORY_SEPARATOR . $new_filename;
+                if (
+                    !is_dir($upload_directory) &&
+                    !mkdir($upload_directory, 0755, true)
+                ) {
 
-                if (!move_uploaded_file($temporary_file, $destination)) {
-
-                    $message = "The proposal could not be uploaded. Please try again.";
+                    $message = "Unable to create the uploads directory.";
+                    $message_type = "danger";
 
                 } else {
 
-                    // Save application using a prepared statement
-                    $insert = mysqli_prepare(
-                        $conn,
-                        "INSERT INTO grant_applications
-                         (user_id, grant_id, proposal_file, status)
-                         VALUES (?, ?, ?, 'Pending')"
-                    );
+                    // Generate a unique filename
+                    $new_filename = "proposal_" .
+                        $user_id . "_" .
+                        bin2hex(random_bytes(8)) . ".pdf";
 
-                    if (!$insert) {
+                    $destination = $upload_directory .
+                        DIRECTORY_SEPARATOR . $new_filename;
 
-                        unlink($destination);
+                    // Move uploaded PDF into uploads folder
+                    if (
+                        !move_uploaded_file(
+                            $temporary_file,
+                            $destination
+                        )
+                    ) {
 
-                        $message = "Database error: Unable to prepare the application.";
+                        $message = "The proposal could not be uploaded. Please try again.";
+                        $message_type = "danger";
 
                     } else {
 
-                        mysqli_stmt_bind_param(
-                            $insert,
-                            "iis",
-                            $user_id,
-                            $grant_id,
-                            $new_filename
+                        // Save application details in database
+                        $insert = mysqli_prepare(
+                            $conn,
+                            "INSERT INTO grant_applications
+                             (user_id, grant_id, proposal_file, status)
+                             VALUES (?, ?, ?, 'Pending')"
                         );
 
-                        if (mysqli_stmt_execute($insert)) {
+                        if (!$insert) {
 
-                            // Retrieve the newly created application ID
-                            $new_application_id = mysqli_insert_id($conn);
+                            unlink($destination);
 
-                            mysqli_stmt_close($insert);
-
-                            // Redirect to prevent accidental form resubmission
-                            header(
-                                "Location: apply_grant.php?grant_id=" .
-                                $grant_id .
-                                "&submitted=1&application_id=" .
-                                $new_application_id
+                            error_log(
+                                "Application preparation failed: " .
+                                mysqli_error($conn)
                             );
 
-                            exit();
+                            $message = "Database error: Unable to prepare your application.";
+                            $message_type = "danger";
 
                         } else {
 
-                            // Remove uploaded file if database insertion fails
-                            unlink($destination);
+                            mysqli_stmt_bind_param(
+                                $insert,
+                                "iis",
+                                $user_id,
+                                $grant_id,
+                                $new_filename
+                            );
 
-                            $message = "Application failed: " .
-                                mysqli_stmt_error($insert);
+                            if (mysqli_stmt_execute($insert)) {
 
-                            mysqli_stmt_close($insert);
+                                $new_application_id = mysqli_insert_id($conn);
+
+                                mysqli_stmt_close($insert);
+
+                                // Redirect after successful submission
+                                header(
+                                    "Location: apply_grant.php?grant_id=" .
+                                    $grant_id .
+                                    "&submitted=1&application_id=" .
+                                    $new_application_id
+                                );
+
+                                exit();
+
+                            } else {
+
+                                error_log(
+                                    "Application insertion failed: " .
+                                    mysqli_stmt_error($insert)
+                                );
+
+                                unlink($destination);
+
+                                $message = "Application failed. Please try again.";
+                                $message_type = "danger";
+
+                                mysqli_stmt_close($insert);
+                            }
                         }
                     }
                 }
             }
         }
     }
+
+    // Keep user on upload step when validation fails
+    $step = 'upload';
 }
 
-// Safe output function
+// Safely escape displayed values
 function e(mixed $value): string
 {
     return htmlspecialchars(
@@ -257,7 +353,9 @@ function e(mixed $value): string
 <head>
 
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
 
     <title>Apply for Grant | GrantConnect</title>
 
@@ -314,20 +412,6 @@ function e(mixed $value): string
             font-weight: 750;
         }
 
-        .submit-btn {
-            background: #173f73;
-            color: white;
-            border: none;
-            padding: 12px 22px;
-            border-radius: 9px;
-            font-weight: 700;
-        }
-
-        .submit-btn:hover {
-            background: #2463a6;
-            color: white;
-        }
-
         .prompt-box {
             background: #eff8ff;
             border: 1px solid #cfe5fb;
@@ -372,15 +456,31 @@ function e(mixed $value): string
             color: #243247;
         }
 
+        .submit-btn {
+            background: #173f73;
+            color: white;
+            border: none;
+            padding: 12px 22px;
+            border-radius: 9px;
+            font-weight: 700;
+        }
+
+        .submit-btn:hover {
+            background: #2463a6;
+            color: white;
+        }
+
         .form-control {
             padding: 12px;
             border-radius: 9px;
         }
 
         @media(max-width: 600px) {
+
             .container-box {
                 padding: 22px;
             }
+
         }
 
     </style>
@@ -396,76 +496,143 @@ function e(mixed $value): string
     </a>
 
     <h2 class="page-title">
+
         <i class="bi bi-file-earmark-text me-2"></i>
         Grant Application
+
     </h2>
 
     <?php if ($message !== ''): ?>
 
-        <div class="alert <?php echo $show_collaboration_prompt ? 'alert-success' : 'alert-info'; ?> mt-3">
+        <div class="alert alert-<?php echo e($message_type); ?> mt-3">
+
             <?php echo e($message); ?>
+
         </div>
 
     <?php endif; ?>
 
+    <!-- Selected grant details -->
+
     <div class="grant-details">
 
-        <h4><?php echo e($grant['title']); ?></h4>
+        <h4>
+            <?php echo e($grant['title']); ?>
+        </h4>
 
         <p>
+
             <strong>Organization:</strong>
+
             <?php echo e($grant['organization']); ?>
+
         </p>
 
         <p>
+
             <strong>Description:</strong>
+
             <?php echo nl2br(e($grant['description'])); ?>
+
         </p>
 
         <p>
+
             <strong>Funding:</strong>
-            Ksh <?php echo number_format((float)($grant['funding_amount'] ?? 0)); ?>
+
+            Ksh <?php echo number_format(
+                (float)($grant['funding_amount'] ?? 0)
+            ); ?>
+
         </p>
 
         <p class="mb-0">
+
             <strong>Deadline:</strong>
+
             <?php echo e($grant['deadline']); ?>
+
         </p>
 
     </div>
 
-    <?php if ($show_collaboration_prompt): ?>
+    <?php if ($show_success): ?>
+
+        <!-- Successful application -->
+
+        <div class="alert alert-success">
+
+            <h5>
+
+                <i class="bi bi-check-circle-fill me-2"></i>
+                Application Submitted
+
+            </h5>
+
+            Your grant application has been recorded successfully.
+
+        </div>
+
+        <div class="prompt-box">
+
+            <h4>Still want to collaborate?</h4>
+
+            <p>
+
+                You can still create a collaboration call for this grant
+                and invite other researchers to join your project.
+
+            </p>
+
+            <a class="yes-btn"
+               href="create_call.php?grant_id=<?php echo (int)$grant_id; ?>">
+
+                <i class="bi bi-people-fill me-1"></i>
+
+                Create Collaboration Call
+
+            </a>
+
+        </div>
+
+    <?php elseif ($step === 'choice'): ?>
+
+        <!-- Collaboration choice -->
 
         <div class="prompt-box">
 
             <h4>
+
                 <i class="bi bi-people-fill me-2"></i>
-                Create a Collaboration Call?
+
+                Would You Like to Create a Collaboration Call?
+
             </h4>
 
             <p class="mt-3">
-                Your grant application has been recorded successfully.
-                Would you like to invite other researchers to collaborate
-                with you on this grant application?
+
+                
             </p>
 
             <p>
-                If you select Yes, you will proceed directly to the
-                collaboration call form. The call will be linked to
-                this grant application.
+
+                
+
             </p>
 
             <div class="d-flex flex-wrap gap-3 mt-4">
 
                 <a class="yes-btn"
-                   href="create_call.php?grant_application_id=<?php echo (int)$application_id; ?>">
+                   href="create_call.php?grant_id=<?php echo (int)$grant_id; ?>">
 
                     <i class="bi bi-plus-circle me-1"></i>
+
                     Yes, Create Collaboration Call
 
                 </a>
 
-                <a class="no-btn" href="view_grants.php">
+                <a class="no-btn"
+                   href="apply_grant.php?grant_id=<?php echo (int)$grant_id; ?>&step=upload">
 
                     No, Maybe Later
 
@@ -477,34 +644,55 @@ function e(mixed $value): string
 
     <?php else: ?>
 
+        <!-- PDF upload form -->
+
+        <div class="alert alert-primary">
+
+            <i class="bi bi-file-earmark-pdf me-2"></i>
+
+            Upload your research proposal in PDF format
+            to complete your application.
+
+        </div>
+
         <form method="POST"
               enctype="multipart/form-data"
-              action="apply_grant.php?grant_id=<?php echo (int)$grant_id; ?>">
+              action="apply_grant.php?grant_id=<?php echo (int)$grant_id; ?>&step=upload">
+
+            <input type="hidden"
+                   name="grant_id"
+                   value="<?php echo (int)$grant_id; ?>">
 
             <div class="mb-3">
 
                 <label class="form-label fw-semibold">
+
                     Research Proposal (PDF)
+
                 </label>
 
                 <input type="file"
                        name="proposal"
+                       id="proposal"
                        class="form-control"
                        accept=".pdf,application/pdf"
                        required>
 
                 <small class="text-muted">
-                    Upload your research proposal in PDF format.
-                    Maximum file size: 10 MB.
+
+                    PDF format only. Maximum file size: 10 MB.
+
                 </small>
 
             </div>
 
             <button type="submit"
                     name="apply"
+                    value="1"
                     class="submit-btn">
 
                 <i class="bi bi-send me-1"></i>
+
                 Submit Application
 
             </button>
@@ -519,6 +707,7 @@ function e(mixed $value): string
        class="btn btn-outline-primary rounded-pill px-4">
 
         <i class="bi bi-arrow-left me-1"></i>
+
         Back to Available Grants
 
     </a>
@@ -526,4 +715,5 @@ function e(mixed $value): string
 </div>
 
 </body>
+
 </html>
