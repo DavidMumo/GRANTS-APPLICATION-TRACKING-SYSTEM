@@ -9,7 +9,6 @@ if (!isset($_SESSION['user_id'])) {
     exit();
 }
 
-// Get logged-in user's name
 $user_name = $_SESSION['full_name']
     ?? $_SESSION['fullname']
     ?? 'Researcher';
@@ -45,9 +44,7 @@ $collaboration_sql = "
         cc.deadline,
         cc.created_by,
         cc.user_id,
-
         COALESCE(cc.grant_id, ga.grant_id) AS linked_grant_id,
-
         COALESCE(u.full_name, 'Researcher') AS researcher_name
 
     FROM collaboration_calls cc
@@ -78,7 +75,6 @@ if (!$collaboration_result) {
 }
 
 while ($call = mysqli_fetch_assoc($collaboration_result)) {
-
     $linked_grant_id = (int)$call['linked_grant_id'];
 
     if (!isset($collaboration_calls[$linked_grant_id])) {
@@ -97,25 +93,13 @@ function e(mixed $value): string
         'UTF-8'
     );
 }
-
-// Count open grants
-$open_count = 0;
-
-foreach ($grants as $grant) {
-
-    if (strtolower((string)($grant['status'] ?? '')) === 'open') {
-        $open_count++;
-    }
-}
 ?>
 
 <!DOCTYPE html>
 <html lang="en">
 
 <head>
-
     <meta charset="UTF-8">
-
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
     <title>Available Grants | GrantConnect</title>
@@ -127,12 +111,15 @@ foreach ($grants as $grant) {
           rel="stylesheet">
 
     <style>
-
         :root {
             --primary: #173f73;
             --secondary: #2463a6;
             --light-bg: #f4f7fb;
             --text-dark: #243247;
+        }
+
+        * {
+            box-sizing: border-box;
         }
 
         body {
@@ -142,14 +129,15 @@ foreach ($grants as $grant) {
             margin: 0;
         }
 
+        /* NAVIGATION */
         .navbar {
             background: #fff;
-            padding: 15px 5%;
+            padding: 13px 5%;
             box-shadow: 0 2px 12px rgba(0,0,0,.06);
         }
 
         .brand {
-            font-size: 23px;
+            font-size: 22px;
             font-weight: 800;
             color: var(--primary);
             text-decoration: none;
@@ -162,20 +150,28 @@ foreach ($grants as $grant) {
         .navbar .nav-link {
             color: #475569;
             font-weight: 600;
+            font-size: 14px;
         }
 
+        .navbar .nav-link:hover,
+        .navbar .nav-link.active {
+            color: var(--secondary);
+        }
+
+        /* MAIN CONTAINER */
         .page-container {
-            max-width: 1250px;
+            max-width: 1450px;
             margin: auto;
-            padding: 35px 20px 60px;
+            padding: 25px 22px 45px;
         }
 
+        /* HERO */
         .hero {
             background: linear-gradient(120deg, #173f73, #2875b8);
             color: white;
-            padding: 38px;
-            border-radius: 20px;
-            margin-bottom: 28px;
+            padding: 27px 32px;
+            border-radius: 16px;
+            margin-bottom: 22px;
             position: relative;
             overflow: hidden;
         }
@@ -183,158 +179,99 @@ foreach ($grants as $grant) {
         .hero::after {
             content: "";
             position: absolute;
-            width: 250px;
-            height: 250px;
-            border: 35px solid rgba(255,255,255,.08);
+            width: 210px;
+            height: 210px;
+            border: 30px solid rgba(255,255,255,.08);
             border-radius: 50%;
-            right: -65px;
+            right: -55px;
             top: -100px;
+            pointer-events: none;
         }
 
         .hero h1 {
             font-weight: 800;
-            font-size: 32px;
-            margin-bottom: 10px;
+            font-size: 27px;
+            margin-bottom: 7px;
         }
 
         .hero p {
             color: #e2edfa;
-            max-width: 650px;
+            max-width: 700px;
             margin-bottom: 0;
-            line-height: 1.7;
+            font-size: 14px;
+            line-height: 1.6;
         }
 
-        .stat-card {
-            background: white;
-            padding: 20px;
-            border-radius: 15px;
-            box-shadow: 0 4px 15px rgba(0,0,0,.04);
-            display: flex;
-            align-items: center;
-            gap: 15px;
-            margin-bottom: 25px;
-        }
-
-        .stat-icon {
-            width: 52px;
-            height: 52px;
-            border-radius: 13px;
-            background: #e8f1fc;
-            color: var(--secondary);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 24px;
-        }
-
-        .stat-card h3 {
-            font-weight: 800;
-            margin: 0;
-            font-size: 23px;
-        }
-
-        .stat-card small {
-            color: #64748b;
-        }
-
+        /* SEARCH AND FILTER */
         .filter-panel {
             background: white;
-            padding: 20px;
-            border-radius: 16px;
-            box-shadow: 0 4px 15px rgba(0,0,0,.04);
-            margin-bottom: 25px;
+            padding: 16px 19px;
+            border-radius: 13px;
+            box-shadow: 0 3px 12px rgba(0,0,0,.035);
+            margin-bottom: 22px;
         }
 
         .form-control,
         .form-select {
-            min-height: 46px;
-            border-radius: 9px;
+            min-height: 42px;
+            border-radius: 8px;
+            font-size: 14px;
         }
 
+        .form-label {
+            font-size: 13px;
+            margin-bottom: 6px;
+        }
+
+        /* GRANT LIST */
+        #grantList {
+            align-items: flex-start;
+        }
+
+        .grant-item {
+            display: flex;
+            align-items: flex-start;
+        }
+
+        /* COMPACT GRANT CARD */
         .grant-card {
-            height: 100%;
+            width: 100%;
+            height: auto;
             background: white;
             border: 1px solid #e8edf4;
-            border-radius: 16px;
-            padding: 23px;
-            box-shadow: 0 5px 18px rgba(0,0,0,.035);
-            transition: .25s ease;
+            border-radius: 13px;
+            padding: 17px;
+            box-shadow: 0 3px 12px rgba(0,0,0,.035);
+            transition: transform .2s ease, box-shadow .2s ease;
             display: flex;
             flex-direction: column;
         }
 
         .grant-card:hover {
-            transform: translateY(-5px);
-            box-shadow: 0 12px 28px rgba(20,55,95,.10);
+            transform: translateY(-3px);
+            box-shadow: 0 9px 22px rgba(20,55,95,.09);
         }
 
         .grant-icon {
-            width: 48px;
-            height: 48px;
+            width: 39px;
+            height: 39px;
             display: flex;
             justify-content: center;
             align-items: center;
             background: #eaf2fc;
             color: var(--secondary);
-            font-size: 22px;
-            border-radius: 12px;
-            margin-bottom: 16px;
-        }
-
-        .grant-card h5 {
             font-size: 19px;
-            font-weight: 750;
-            color: var(--primary);
-            margin-bottom: 8px;
-        }
-
-        .organization {
-            color: #64748b;
-            font-size: 14px;
-            margin-bottom: 15px;
-        }
-
-        .description {
-            color: #536174;
-            font-size: 14px;
-            line-height: 1.7;
-            margin-bottom: 18px;
-        }
-
-        .grant-details {
-            border-top: 1px solid #edf0f5;
-            padding-top: 15px;
-            margin-top: auto;
-        }
-
-        .detail-item {
-            display: flex;
-            justify-content: space-between;
-            gap: 10px;
-            margin-bottom: 12px;
-            font-size: 14px;
-        }
-
-        .detail-item span:first-child {
-            color: #64748b;
-        }
-
-        .detail-item strong {
-            text-align: right;
-        }
-
-        .funding {
-            color: #16845b;
-            font-size: 17px;
+            border-radius: 10px;
+            margin-bottom: 10px;
         }
 
         .status-badge {
             display: inline-block;
-            font-size: 12px;
+            font-size: 11px;
             font-weight: 700;
             border-radius: 30px;
-            padding: 6px 12px;
-            margin-bottom: 14px;
+            padding: 5px 10px;
+            margin-bottom: 10px;
             width: fit-content;
         }
 
@@ -353,6 +290,79 @@ foreach ($grants as $grant) {
             color: #475569;
         }
 
+        .grant-card h5 {
+            font-size: 17px;
+            font-weight: 750;
+            color: var(--primary);
+            line-height: 1.35;
+            margin-bottom: 6px;
+            overflow-wrap: anywhere;
+        }
+
+        .organization {
+            color: #64748b;
+            font-size: 13px;
+            margin-bottom: 9px;
+        }
+
+        
+/* LIMIT DESCRIPTION HEIGHT */
+.description {
+    color: #536174;
+    font-size: 13px;
+    line-height: 1.55;
+    margin-bottom: 10px;
+
+    display: -webkit-box;
+
+    /* Standard property for modern browsers */
+    line-clamp: 3;
+
+    /* WebKit compatibility */
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+
+    overflow: hidden;
+}
+
+
+        /* GRANT INFORMATION */
+        .grant-details {
+            border-top: 1px solid #edf0f5;
+            padding-top: 10px;
+            margin-top: 4px;
+        }
+
+        .detail-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 8px;
+            margin-bottom: 9px;
+            font-size: 12px;
+        }
+
+        .detail-item:last-child {
+            margin-bottom: 0;
+        }
+
+        .detail-item span:first-child {
+            color: #64748b;
+            white-space: nowrap;
+        }
+
+        .detail-item strong {
+            text-align: right;
+            overflow-wrap: anywhere;
+            max-width: 62%;
+        }
+
+        .funding {
+            color: #16845b;
+            font-size: 15px;
+        }
+
+        /* GRANT APPLY BUTTON */
         .apply-btn {
             display: block;
             width: 100%;
@@ -360,8 +370,9 @@ foreach ($grants as $grant) {
             background: var(--primary);
             color: white;
             text-decoration: none;
-            padding: 11px;
-            border-radius: 9px;
+            padding: 9px 12px;
+            border-radius: 8px;
+            font-size: 13px;
             font-weight: 700;
             margin-top: 12px;
             transition: .2s;
@@ -378,41 +389,42 @@ foreach ($grants as $grant) {
             text-align: center;
             background: #e2e8f0;
             color: #64748b;
-            padding: 11px;
-            border-radius: 9px;
+            padding: 9px 12px;
+            border-radius: 8px;
+            font-size: 13px;
             font-weight: 700;
             margin-top: 12px;
         }
 
-        /* COLLABORATION OPPORTUNITY STYLING */
-
+        /* COLLABORATION OPPORTUNITIES */
         .collaboration-section {
             background: #f0fdf7;
             border: 1px solid #bbf7d0;
-            border-radius: 12px;
-            padding: 15px;
-            margin-top: 18px;
+            border-radius: 10px;
+            padding: 11px;
+            margin-top: 12px;
         }
 
         .collaboration-heading {
             color: #166534;
             font-weight: 800;
-            font-size: 15px;
-            margin-bottom: 7px;
+            font-size: 13px;
+            margin-bottom: 5px;
         }
 
         .collaboration-intro {
             color: #64748b;
-            font-size: 12px;
-            margin-bottom: 12px;
+            font-size: 11px;
+            margin-bottom: 9px;
+            line-height: 1.5;
         }
 
         .collaboration-item {
             background: white;
             border: 1px solid #dcfce7;
-            border-radius: 9px;
-            padding: 13px;
-            margin-bottom: 10px;
+            border-radius: 8px;
+            padding: 10px;
+            margin-bottom: 8px;
         }
 
         .collaboration-item:last-child {
@@ -421,18 +433,18 @@ foreach ($grants as $grant) {
 
         .collaboration-title {
             color: #173f73;
-            font-size: 14px;
+            font-size: 13px;
             font-weight: 750;
-            margin-bottom: 9px;
+            margin-bottom: 7px;
         }
 
         .collaboration-meta {
             display: flex;
             flex-direction: column;
-            gap: 6px;
+            gap: 5px;
             color: #64748b;
-            font-size: 12px;
-            margin-bottom: 12px;
+            font-size: 11px;
+            margin-bottom: 9px;
         }
 
         .collaboration-apply-btn {
@@ -441,9 +453,9 @@ foreach ($grants as $grant) {
             color: white;
             text-decoration: none;
             text-align: center;
-            padding: 10px;
-            border-radius: 8px;
-            font-size: 13px;
+            padding: 8px;
+            border-radius: 7px;
+            font-size: 12px;
             font-weight: 700;
             transition: .2s;
         }
@@ -453,53 +465,63 @@ foreach ($grants as $grant) {
             color: white;
         }
 
-        .no-collaboration {
-            background: #f8fafc;
-            border: 1px dashed #cbd5e1;
-            color: #64748b;
-            padding: 11px;
-            border-radius: 9px;
-            margin-top: 15px;
-            font-size: 12px;
-        }
-
+        /* EMPTY STATES */
         .empty-state {
             background: white;
-            border-radius: 16px;
-            padding: 55px 20px;
+            border-radius: 13px;
+            padding: 40px 20px;
             text-align: center;
             color: #64748b;
         }
 
         .empty-state i {
-            font-size: 45px;
+            font-size: 40px;
             color: #94a3b8;
         }
 
+        /* FOOTER */
         footer {
             text-align: center;
             color: #64748b;
-            padding: 25px 10px;
-            font-size: 13px;
+            padding: 20px 10px;
+            font-size: 12px;
         }
 
-        @media(max-width: 600px) {
+        /* RESPONSIVE DESIGN */
+        @media (min-width: 1400px) {
+            .page-container {
+                max-width: 1500px;
+            }
+        }
+
+        @media (max-width: 767px) {
+            .page-container {
+                padding: 20px 14px 35px;
+            }
 
             .hero {
-                padding: 27px 22px;
+                padding: 23px 20px;
             }
 
             .hero h1 {
-                font-size: 25px;
+                font-size: 23px;
             }
 
-            .page-container {
-                padding: 22px 14px 40px;
+            .grant-card {
+                padding: 16px;
             }
         }
 
-    </style>
+        @media (max-width: 480px) {
+            .hero h1 {
+                font-size: 21px;
+            }
 
+            .detail-item {
+                font-size: 11px;
+            }
+        }
+    </style>
 </head>
 
 <body>
@@ -543,11 +565,8 @@ foreach ($grants as $grant) {
                 </a>
 
                 <a class="nav-link" href="profile.php">
-
                     <i class="bi bi-person-circle"></i>
-
                     <?php echo e($user_name); ?>
-
                 </a>
 
             </div>
@@ -576,7 +595,6 @@ foreach ($grants as $grant) {
 
     </section>
 
-    
     <!-- SEARCH AND FILTER -->
     <section class="filter-panel">
 
@@ -625,10 +643,10 @@ foreach ($grants as $grant) {
 
     </section>
 
-    <!-- GRANT LIST -->
+    <!-- GRANT LIST HEADING -->
     <div class="d-flex justify-content-between align-items-center mb-3">
 
-        <h4 class="fw-bold mb-0">
+        <h4 class="fw-bold mb-0" style="font-size:19px;">
             Funding Opportunities
         </h4>
 
@@ -638,14 +656,14 @@ foreach ($grants as $grant) {
 
     </div>
 
-    <div class="row g-4" id="grantList">
+    <!-- GRANT CARDS -->
+    <div class="row g-3" id="grantList">
 
         <?php if ($total_grants > 0): ?>
 
             <?php foreach ($grants as $row): ?>
 
                 <?php
-
                     $status = trim((string)($row['status'] ?? 'Open'));
                     $status_lower = strtolower($status);
 
@@ -677,7 +695,6 @@ foreach ($grants as $grant) {
                     $current_grant_id = (int)$row['grant_id'];
 
                     $grant_calls = $collaboration_calls[$current_grant_id] ?? [];
-
                 ?>
 
                 <div class="col-lg-4 col-md-6 grant-item"
@@ -688,9 +705,7 @@ foreach ($grants as $grant) {
 
                         <!-- GRANT ICON -->
                         <div class="grant-icon">
-
                             <i class="bi bi-award-fill"></i>
-
                         </div>
 
                         <!-- GRANT STATUS -->
@@ -719,19 +734,7 @@ foreach ($grants as $grant) {
 
                         <!-- DESCRIPTION -->
                         <p class="description">
-
-                            <?php
-
-                                $description = (string)($row['description'] ?? '');
-
-                                echo e(
-                                    strlen($description) > 145
-                                    ? substr($description, 0, 145) . '...'
-                                    : $description
-                                );
-
-                            ?>
-
+                            <?php echo e($row['description'] ?? ''); ?>
                         </p>
 
                         <!-- GRANT DETAILS -->
@@ -745,11 +748,9 @@ foreach ($grants as $grant) {
                                 </span>
 
                                 <strong class="funding">
-
                                     Ksh <?php echo number_format(
                                         (float)($row['funding_amount'] ?? 0)
                                     ); ?>
-
                                 </strong>
 
                             </div>
@@ -776,10 +777,9 @@ foreach ($grants as $grant) {
                                         Eligibility
                                     </span>
 
-                                    <strong>
+                                    <strong title="<?php echo e($row['eligibility']); ?>">
 
                                         <?php
-
                                             $eligibility = (string)$row['eligibility'];
 
                                             echo e(
@@ -787,7 +787,6 @@ foreach ($grants as $grant) {
                                                 ? substr($eligibility, 0, 35) . '...'
                                                 : $eligibility
                                             );
-
                                         ?>
 
                                     </strong>
@@ -806,16 +805,13 @@ foreach ($grants as $grant) {
                                 <div class="collaboration-heading">
 
                                     <i class="bi bi-people-fill me-2"></i>
-
                                     Collaboration Opportunities
 
                                 </div>
 
                                 <p class="collaboration-intro">
-
                                     Researchers have created collaboration
                                     calls linked to this grant.
-
                                 </p>
 
                                 <?php foreach ($grant_calls as $call): ?>
@@ -823,51 +819,39 @@ foreach ($grants as $grant) {
                                     <div class="collaboration-item">
 
                                         <div class="collaboration-title">
-
                                             <?php echo e($call['project_title']); ?>
-
                                         </div>
 
                                         <div class="collaboration-meta">
 
                                             <span>
-
                                                 <i class="bi bi-person-circle me-1"></i>
 
                                                 <?php echo e(
                                                     $call['researcher_name'] ?: 'Researcher'
                                                 ); ?>
-
                                             </span>
 
                                             <span>
-
                                                 <i class="bi bi-people me-1"></i>
 
                                                 <?php echo (int)$call['required_members']; ?>
-
                                                 members needed
-
                                             </span>
 
                                             <span>
-
                                                 <i class="bi bi-calendar-event me-1"></i>
-
                                                 Deadline:
 
                                                 <?php
-
-                                                    $call_deadline = strtotime(
-                                                        (string)$call['deadline']
-                                                    );
+                                                    $call_deadline = !empty($call['deadline'])
+                                                        ? strtotime((string)$call['deadline'])
+                                                        : false;
 
                                                     echo $call_deadline
                                                         ? e(date('d M Y', $call_deadline))
                                                         : 'Not specified';
-
                                                 ?>
-
                                             </span>
 
                                         </div>
@@ -876,11 +860,8 @@ foreach ($grants as $grant) {
                                             href="apply_call.php?call_id=<?php echo (int)$call['call_id']; ?>"
                                             class="collaboration-apply-btn"
                                         >
-
                                             <i class="bi bi-person-plus-fill me-1"></i>
-
                                             Apply for Collaboration
-
                                         </a>
 
                                     </div>
@@ -889,31 +870,23 @@ foreach ($grants as $grant) {
 
                             </div>
 
-                        <?php else: ?>
-
-
                         <?php endif; ?>
 
-                        <!-- ORIGINAL GRANT APPLICATION BUTTON -->
+                        <!-- GRANT APPLICATION BUTTON -->
                         <?php if ($is_open): ?>
 
                             <a
                                 class="apply-btn"
                                 href="apply_grant.php?grant_id=<?php echo (int)$row['grant_id']; ?>"
                             >
-
                                 Apply for Grant
-
                                 <i class="bi bi-arrow-right ms-1"></i>
-
                             </a>
 
                         <?php else: ?>
 
                             <span class="apply-disabled">
-
                                 Grant Applications Closed
-
                             </span>
 
                         <?php endif; ?>
@@ -975,7 +948,6 @@ foreach ($grants as $grant) {
            class="btn btn-outline-primary rounded-pill px-4">
 
             <i class="bi bi-arrow-left me-1"></i>
-
             Back to Dashboard
 
         </a>
@@ -988,7 +960,6 @@ foreach ($grants as $grant) {
 <footer>
 
     &copy; <?php echo date('Y'); ?> GrantConnect |
-
     Grants Application Tracking and Collaboration Management System
 
 </footer>
@@ -996,21 +967,15 @@ foreach ($grants as $grant) {
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 
 <script>
-
     const searchInput = document.getElementById('grantSearch');
-
     const statusFilter = document.getElementById('statusFilter');
-
     const grantItems = document.querySelectorAll('.grant-item');
-
     const noResults = document.getElementById('noSearchResults');
-
     const resultCount = document.getElementById('resultCount');
 
     function filterGrants() {
 
         const searchValue = searchInput.value.toLowerCase().trim();
-
         const selectedStatus = statusFilter.value;
 
         let visibleCount = 0;
@@ -1018,7 +983,6 @@ foreach ($grants as $grant) {
         grantItems.forEach(function(item) {
 
             const searchText = item.dataset.search || '';
-
             const status = item.dataset.status || '';
 
             const matchesSearch = searchText.includes(searchValue);
@@ -1029,7 +993,6 @@ foreach ($grants as $grant) {
             if (matchesSearch && matchesStatus) {
 
                 item.classList.remove('d-none');
-
                 visibleCount++;
 
             } else {
@@ -1043,17 +1006,12 @@ foreach ($grants as $grant) {
         resultCount.textContent = visibleCount + ' grants found';
 
         if (noResults) {
-
             noResults.classList.toggle('d-none', visibleCount !== 0);
-
         }
-
     }
 
     searchInput.addEventListener('input', filterGrants);
-
     statusFilter.addEventListener('change', filterGrants);
-
 </script>
 
 </body>
