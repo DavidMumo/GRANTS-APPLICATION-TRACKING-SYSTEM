@@ -1456,7 +1456,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['login'])) {
 
                         <i class="bi bi-box-arrow-in-right me-2"></i>
 
-                        Sign In to Your Account
+                        Sign in 
 
                     </button>
 
@@ -1472,7 +1472,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST['login'])) {
 
                     <a href="register.php">
 
-                        Create an Account
+                        Register
 
                     </a>
 

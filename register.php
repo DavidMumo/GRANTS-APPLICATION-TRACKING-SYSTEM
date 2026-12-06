@@ -851,7 +851,7 @@ select.form-control {
             <div class="mb-3 bio-field">
 
                 <label class="form-label">
-                    Biography
+                    Bio
                     <span class="text-muted">(Maximum 100 words)</span>
                 </label>
 
@@ -978,7 +978,7 @@ select.form-control {
 
                 <i class="bi bi-person-plus-fill me-2"></i>
 
-                Create Account
+                Register
 
             </button>
 
