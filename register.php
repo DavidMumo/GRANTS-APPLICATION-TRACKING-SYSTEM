@@ -6,7 +6,7 @@ require_once("db_connect.php");
 $message = "";
 $message_type = "";
 
-// Corrected: explicitly declare the parameter type
+// Escape output safely
 function e(mixed $value): string
 {
     return htmlspecialchars(
@@ -277,7 +277,7 @@ body {
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 40px 20px;
+    padding: 18px;
     background:
         radial-gradient(circle at top left, #dceaff, transparent 40%),
         radial-gradient(circle at bottom right, #d9f0ff, transparent 40%),
@@ -286,129 +286,154 @@ body {
 
 .register-container {
     width: 100%;
-    max-width: 1150px;
+    max-width: 1000px;
     display: grid;
-    grid-template-columns: 0.85fr 1.35fr;
+    grid-template-columns: 0.75fr 1.4fr;
     background: white;
-    border-radius: 22px;
+    border-radius: 16px;
     overflow: hidden;
-    box-shadow: 0 18px 55px rgba(20, 50, 90, 0.12);
-    animation: slideUp 0.8s ease;
+    box-shadow: 0 12px 35px rgba(20, 50, 90, 0.10);
+    animation: slideUp 0.5s ease;
 }
 
-/* LEFT INFORMATION PANEL */
+/* WELCOME PANEL */
 
 .welcome-panel {
     background: linear-gradient(145deg, #092c5c, #1262a3);
     color: white;
-    padding: 55px 40px;
+    padding: 32px 27px;
     display: flex;
     flex-direction: column;
     justify-content: center;
 }
 
 .brand {
-    font-size: 27px;
+    font-size: 23px;
     font-weight: 800;
-    margin-bottom: 35px;
+    margin-bottom: 25px;
 }
 
 .brand i {
-    margin-right: 10px;
+    margin-right: 8px;
     color: #7dd3fc;
 }
 
 .welcome-panel h1 {
-    font-size: 34px;
+    font-size: 27px;
     font-weight: 750;
     line-height: 1.3;
-    margin-bottom: 18px;
+    margin-bottom: 13px;
 }
 
 .welcome-panel p {
     color: #d9eaff;
-    line-height: 1.8;
-    font-size: 15px;
+    line-height: 1.6;
+    font-size: 13px;
 }
 
 .benefits {
-    margin-top: 30px;
+    margin-top: 20px;
 }
 
 .benefit {
     display: flex;
     align-items: center;
-    gap: 13px;
-    margin-bottom: 20px;
+    gap: 10px;
+    margin-bottom: 13px;
     color: #f1f7ff;
-    font-size: 14px;
+    font-size: 12px;
 }
 
 .benefit i {
-    font-size: 21px;
+    font-size: 17px;
     color: #7dd3fc;
 }
 
-/* RIGHT REGISTRATION PANEL */
+/* REGISTRATION PANEL */
 
 .form-panel {
-    padding: 45px 50px;
+    padding: 27px 32px;
 }
 
 .form-heading {
-    margin-bottom: 28px;
+    margin-bottom: 15px;
 }
 
 .form-heading h2 {
-    font-size: 28px;
+    font-size: 23px;
     font-weight: 750;
     color: #12345a;
+    margin-bottom: 5px;
 }
 
 .form-heading p {
     color: #758397;
-    font-size: 14px;
-    margin-top: 8px;
+    font-size: 12px;
+    margin: 0;
 }
 
 .section-heading {
+    grid-column: 1 / -1;
     color: #1262a3;
-    font-size: 17px;
+    font-size: 14px;
     font-weight: 750;
-    margin-top: 28px;
-    margin-bottom: 18px;
-    padding-bottom: 10px;
+    margin-top: 13px;
+    margin-bottom: 12px;
+    padding-bottom: 7px;
     border-bottom: 1px solid #e5edf6;
 }
 
 .section-heading i {
-    margin-right: 8px;
+    margin-right: 6px;
+}
+
+/* TWO-COLUMN FORM */
+
+form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 14px;
+    row-gap: 0;
+}
+
+form > .section-heading,
+form > .register-btn {
+    grid-column: 1 / -1;
+}
+
+form > .mb-3.bio-field {
+    grid-column: 1 / -1;
+}
+
+form .mb-3 {
+    margin-bottom: 11px !important;
+    min-width: 0;
 }
 
 .form-label {
     font-weight: 650;
-    font-size: 13px;
+    font-size: 12px;
     color: #34465e;
-    margin-bottom: 8px;
+    margin-bottom: 5px;
 }
 
 .form-control {
-    min-height: 49px;
+    min-height: 39px;
     border: 1px solid #dce4ef;
-    border-radius: 10px;
-    padding: 10px 14px;
-    font-size: 14px;
-    transition: 0.3s ease;
+    border-radius: 8px;
+    padding: 8px 11px;
+    font-size: 12px;
+    transition: 0.2s ease;
 }
 
 textarea.form-control {
-    min-height: 115px;
+    min-height: 72px;
     resize: vertical;
 }
 
 .form-control:focus {
     border-color: #1976d2;
-    box-shadow: 0 0 0 4px rgba(25, 118, 210, 0.10);
+    box-shadow: 0 0 0 3px rgba(25, 118, 210, 0.09);
 }
 
 select.form-control {
@@ -417,7 +442,7 @@ select.form-control {
 }
 
 .input-group .form-control {
-    border-radius: 10px 0 0 10px;
+    border-radius: 8px 0 0 8px;
 }
 
 .password-toggle {
@@ -425,32 +450,55 @@ select.form-control {
     background: white;
     border: 1px solid #dce4ef;
     border-left: none;
-    border-radius: 0 10px 10px 0;
+    border-radius: 0 8px 8px 0;
 }
+
+.helper-text {
+    color: #8190a4;
+    font-size: 10px;
+    margin-top: 4px;
+    display: block;
+}
+
+.word-counter {
+    text-align: right;
+    font-size: 10px;
+    color: #758397;
+    margin-top: 4px;
+}
+
+.word-counter.limit-reached {
+    color: #dc3545;
+    font-weight: 700;
+}
+
+/* BUTTON */
 
 .register-btn {
     width: 100%;
-    padding: 14px;
+    padding: 11px;
     background: linear-gradient(100deg, #1262a3, #0879ca);
     color: white;
     border: none;
-    border-radius: 10px;
+    border-radius: 8px;
     font-weight: 700;
-    font-size: 15px;
-    margin-top: 20px;
+    font-size: 13px;
+    margin-top: 10px;
     transition: 0.3s ease;
 }
 
 .register-btn:hover {
     background: linear-gradient(100deg, #092c5c, #1262a3);
-    transform: translateY(-2px);
-    box-shadow: 0 8px 20px rgba(18, 98, 163, 0.2);
+    transform: translateY(-1px);
+    box-shadow: 0 5px 14px rgba(18, 98, 163, 0.2);
 }
+
+/* LOGIN AND FOOTER */
 
 .login-link {
     text-align: center;
-    margin-top: 24px;
-    font-size: 14px;
+    margin-top: 15px;
+    font-size: 12px;
     color: #758397;
 }
 
@@ -464,40 +512,25 @@ select.form-control {
     text-decoration: underline;
 }
 
-.alert {
-    border-radius: 10px;
-    font-size: 14px;
-}
-
 .footer-note {
     text-align: center;
     color: #9aa7b8;
-    font-size: 12px;
-    margin-top: 25px;
+    font-size: 10px;
+    margin-top: 14px;
 }
 
-.helper-text {
-    color: #8190a4;
+.alert {
+    border-radius: 8px;
     font-size: 12px;
-    margin-top: 6px;
+    padding: 9px 12px;
 }
 
-.word-counter {
-    text-align: right;
-    font-size: 12px;
-    color: #758397;
-    margin-top: 5px;
-}
-
-.word-counter.limit-reached {
-    color: #dc3545;
-    font-weight: 700;
-}
+/* ANIMATION */
 
 @keyframes slideUp {
     from {
         opacity: 0;
-        transform: translateY(25px);
+        transform: translateY(15px);
     }
     to {
         opacity: 1;
@@ -505,34 +538,81 @@ select.form-control {
     }
 }
 
+/* TABLETS */
+
 @media(max-width: 850px) {
 
     .register-container {
         grid-template-columns: 1fr;
+        max-width: 650px;
     }
 
     .welcome-panel {
-        padding: 35px;
+        padding: 24px 28px;
     }
 
     .welcome-panel h1 {
-        font-size: 27px;
+        font-size: 23px;
+    }
+
+    .benefits {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 5px 12px;
+        margin-top: 12px;
+    }
+
+    .benefit {
+        margin-bottom: 7px;
     }
 
     .form-panel {
-        padding: 35px 25px;
+        padding: 25px;
     }
 }
 
-@media(max-width: 480px) {
+/* MOBILE PHONES */
+
+@media(max-width: 550px) {
 
     .page-wrapper {
-        padding: 15px;
+        padding: 10px;
+        align-items: flex-start;
     }
 
-    .welcome-panel,
+    .register-container {
+        grid-template-columns: 1fr;
+        border-radius: 12px;
+    }
+
+    .welcome-panel {
+        padding: 22px;
+    }
+
+    .welcome-panel h1 {
+        font-size: 21px;
+    }
+
+    .welcome-panel p {
+        font-size: 12px;
+    }
+
+    .benefits {
+        grid-template-columns: 1fr;
+    }
+
     .form-panel {
-        padding: 28px 22px;
+        padding: 22px 18px;
+    }
+
+    form {
+        grid-template-columns: 1fr;
+    }
+
+    form > .section-heading,
+    form > .register-btn,
+    form > .mb-3.bio-field {
+        grid-column: 1;
     }
 }
 
@@ -768,7 +848,7 @@ select.form-control {
 
             </div>
 
-            <div class="mb-3">
+            <div class="mb-3 bio-field">
 
                 <label class="form-label">
                     Biography
