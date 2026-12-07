@@ -3,7 +3,10 @@
 session_start();
 require_once("db_connect.php");
 
-// Ensure user is logged in
+// =============================================
+// AUTHENTICATION
+// =============================================
+
 if (!isset($_SESSION['user_id'])) {
     header("Location: login.php");
     exit();
@@ -11,94 +14,318 @@ if (!isset($_SESSION['user_id'])) {
 
 $user_id = (int) $_SESSION['user_id'];
 
-// Validate collaboration call ID
-$call_id = filter_input(INPUT_GET, 'call_id', FILTER_VALIDATE_INT);
+$message = "";
+$message_type = "";
 
-if (!$call_id || $call_id < 1) {
-    die("Invalid Collaboration Call.");
+// =============================================
+// SECURITY: CSRF TOKEN
+// =============================================
+
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 }
 
-// Verify that the logged-in user owns this call
-$check_stmt = mysqli_prepare(
+$csrf_token = $_SESSION['csrf_token'];
+
+// =============================================
+// HELPER FUNCTION
+// =============================================
+
+function e(mixed $value): string
+{
+    return htmlspecialchars(
+        (string)($value ?? ''),
+        ENT_QUOTES,
+        'UTF-8'
+    );
+}
+
+// =============================================
+// GET COLLABORATION CALL ID
+// =============================================
+
+$call_id = filter_input(INPUT_GET, 'call_id', FILTER_VALIDATE_INT);
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $posted_call_id = filter_input(
+        INPUT_POST,
+        'call_id',
+        FILTER_VALIDATE_INT
+    );
+
+    if ($posted_call_id !== false && $posted_call_id !== null) {
+        $call_id = $posted_call_id;
+    }
+}
+
+if (!$call_id || $call_id < 1) {
+    die("Invalid or missing collaboration call.");
+}
+
+// =============================================
+// VERIFY THAT THE LOGGED-IN USER CREATED
+// THIS COLLABORATION CALL
+// =============================================
+
+$call_stmt = mysqli_prepare(
     $conn,
     "SELECT project_title, research_area
      FROM collaboration_calls
-     WHERE call_id = ? AND created_by = ?
+     WHERE call_id = ?
+     AND created_by = ?
      LIMIT 1"
 );
 
-mysqli_stmt_bind_param($check_stmt, "ii", $call_id, $user_id);
-mysqli_stmt_execute($check_stmt);
+if (!$call_stmt) {
+    die("Unable to verify collaboration call.");
+}
+
+mysqli_stmt_bind_param(
+    $call_stmt,
+    "ii",
+    $call_id,
+    $user_id
+);
+
+mysqli_stmt_execute($call_stmt);
 
 mysqli_stmt_bind_result(
-    $check_stmt,
+    $call_stmt,
     $project_title,
     $research_area
 );
 
-if (!mysqli_stmt_fetch($check_stmt)) {
-    mysqli_stmt_close($check_stmt);
+$call_exists = mysqli_stmt_fetch($call_stmt);
+
+mysqli_stmt_close($call_stmt);
+
+if (!$call_exists) {
     http_response_code(403);
-    die("You are not allowed to manage applicants for this collaboration call.");
+    die("Access denied. You can only manage applicants for collaboration calls you created.");
 }
 
-mysqli_stmt_close($check_stmt);
+// =============================================
+// PROCESS SHORTLIST / REJECT DECISION
+// =============================================
 
-$project_title = (string) ($project_title ?? "");
-$research_area = (string) ($research_area ?? "");
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
-// Fetch applicants
-$sql = "SELECT
-            ca.application_id,
-            ca.applicant_id,
-            ca.motivation,
-            ca.status,
-            ca.application_date,
-            u.full_name,
-            u.email,
-            u.institution,
-            u.phone_number
-        FROM collaboration_applications ca
-        INNER JOIN users u
-            ON ca.applicant_id = u.user_id
-        WHERE ca.call_id = ?
-        ORDER BY ca.application_date DESC";
+    $submitted_token = $_POST['csrf_token'] ?? '';
 
-$stmt = mysqli_prepare($conn, $sql);
+    $application_id = filter_input(
+        INPUT_POST,
+        'application_id',
+        FILTER_VALIDATE_INT
+    );
 
-if (!$stmt) {
-    die("Unable to prepare applicant query.");
+    $decision = $_POST['decision'] ?? '';
+
+    // Verify CSRF token
+    if (
+        !is_string($submitted_token) ||
+        !hash_equals($csrf_token, $submitted_token)
+    ) {
+        $message = "Security verification failed. Please refresh the page and try again.";
+        $message_type = "danger";
+
+    } elseif (!$application_id || $application_id < 1) {
+
+        $message = "Invalid application selected.";
+        $message_type = "danger";
+
+    } elseif (!in_array($decision, ['Shortlisted', 'Rejected'], true)) {
+
+        $message = "Invalid application decision.";
+        $message_type = "danger";
+
+    } else {
+
+        // Confirm that this application belongs to this call
+        $check_stmt = mysqli_prepare(
+            $conn,
+            "SELECT application_id, status
+             FROM collaboration_applications
+             WHERE application_id = ?
+             AND call_id = ?
+             LIMIT 1"
+        );
+
+        if (!$check_stmt) {
+
+            $message = "Unable to verify the selected application.";
+            $message_type = "danger";
+
+        } else {
+
+            mysqli_stmt_bind_param(
+                $check_stmt,
+                "ii",
+                $application_id,
+                $call_id
+            );
+
+            mysqli_stmt_execute($check_stmt);
+
+            mysqli_stmt_bind_result(
+                $check_stmt,
+                $verified_application_id,
+                $current_status
+            );
+
+            $application_exists = mysqli_stmt_fetch($check_stmt);
+
+            mysqli_stmt_close($check_stmt);
+
+            if (!$application_exists) {
+
+                $message = "The selected application does not belong to this collaboration call.";
+                $message_type = "danger";
+
+            } elseif (
+                in_array(
+                    strtolower(trim((string)$current_status)),
+                    ['shortlisted', 'rejected'],
+                    true
+                )
+            ) {
+
+                $message = "This application has already been processed.";
+                $message_type = "warning";
+
+            } else {
+
+                // Update application decision
+                $update_stmt = mysqli_prepare(
+                    $conn,
+                    "UPDATE collaboration_applications
+                     SET status = ?
+                     WHERE application_id = ?
+                     AND call_id = ?"
+                );
+
+                if (!$update_stmt) {
+
+                    $message = "Unable to prepare the application update.";
+                    $message_type = "danger";
+
+                } else {
+
+                    mysqli_stmt_bind_param(
+                        $update_stmt,
+                        "sii",
+                        $decision,
+                        $application_id,
+                        $call_id
+                    );
+
+                    if (mysqli_stmt_execute($update_stmt)) {
+
+                        if (mysqli_stmt_affected_rows($update_stmt) === 1) {
+
+                            $message = $decision === "Shortlisted"
+                                ? "Applicant successfully shortlisted."
+                                : "Application successfully rejected.";
+
+                            $message_type = "success";
+
+                        } else {
+
+                            $message = "No application status was changed.";
+                            $message_type = "warning";
+                        }
+
+                    } else {
+
+                        $message = "An error occurred while updating the application.";
+                        $message_type = "danger";
+                    }
+
+                    mysqli_stmt_close($update_stmt);
+                }
+            }
+        }
+    }
 }
 
-mysqli_stmt_bind_param($stmt, "i", $call_id);
-mysqli_stmt_execute($stmt);
-
-$result = mysqli_stmt_get_result($stmt);
+// =============================================
+// FETCH APPLICANTS FOR THIS COLLABORATION CALL
+// =============================================
 
 $applicants = [];
 
-$total_applicants = 0;
+$applicant_stmt = mysqli_prepare(
+    $conn,
+    "SELECT
+        ca.application_id,
+        ca.applicant_id,
+        ca.motivation,
+        ca.status,
+        ca.application_date,
+        u.full_name,
+        u.email,
+        u.institution,
+        u.phone_number
+     FROM collaboration_applications ca
+     INNER JOIN users u
+        ON ca.applicant_id = u.user_id
+     WHERE ca.call_id = ?
+     ORDER BY ca.application_date DESC"
+);
+
+if (!$applicant_stmt) {
+    die("Unable to retrieve collaboration applicants.");
+}
+
+mysqli_stmt_bind_param(
+    $applicant_stmt,
+    "i",
+    $call_id
+);
+
+mysqli_stmt_execute($applicant_stmt);
+
+$applicant_result = mysqli_stmt_get_result($applicant_stmt);
+
+if ($applicant_result) {
+    while ($row = mysqli_fetch_assoc($applicant_result)) {
+        $applicants[] = $row;
+    }
+}
+
+mysqli_stmt_close($applicant_stmt);
+
+// =============================================
+// CALCULATE APPLICATION STATISTICS
+// =============================================
+
+$total_applicants = count($applicants);
 $pending_count = 0;
 $shortlisted_count = 0;
 $rejected_count = 0;
 
-while ($row = mysqli_fetch_assoc($result)) {
+foreach ($applicants as $applicant) {
 
-    $applicants[] = $row;
-    $total_applicants++;
+    $status = strtolower(trim($applicant['status'] ?? ''));
 
-    $status = strtolower(trim((string) ($row['status'] ?? 'pending')));
-
-    if ($status === "shortlisted") {
+    if ($status === 'shortlisted') {
         $shortlisted_count++;
-    } elseif ($status === "rejected") {
+
+    } elseif ($status === 'rejected') {
         $rejected_count++;
+
     } else {
         $pending_count++;
     }
 }
 
-mysqli_stmt_close($stmt);
+// =============================================
+// GET RESEARCHER NAME
+// =============================================
+
+$fullname = $_SESSION['full_name']
+    ?? $_SESSION['fullname']
+    ?? 'Researcher';
+
 ?>
 
 <!DOCTYPE html>
@@ -108,77 +335,50 @@ mysqli_stmt_close($stmt);
 
     <meta charset="UTF-8">
 
-    <meta name="viewport"
-          content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
     <title>Manage Applicants | GrantConnect</title>
 
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
-          rel="stylesheet">
+    <!-- Bootstrap CSS -->
+    <link
+        href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+        rel="stylesheet"
+    >
 
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css"
-          rel="stylesheet">
+    <!-- Bootstrap Icons -->
+    <link
+        rel="stylesheet"
+        href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css"
+    >
 
     <style>
 
         body {
-            background: #f3f6fb;
-            font-family: 'Segoe UI', Arial, sans-serif;
-            color: #25344a;
+            background: #f4f7fb;
+            font-family: Arial, sans-serif;
+            color: #263445;
         }
 
-        /* Navigation */
-        .top-navbar {
-            background: #142c50;
-            padding: 16px 0;
-            box-shadow: 0 3px 12px rgba(0,0,0,0.12);
-        }
-
-        .brand {
-            color: white;
-            font-size: 23px;
-            font-weight: 700;
-            text-decoration: none;
-        }
-
-        .brand i {
-            color: #60a5fa;
-            margin-right: 8px;
-        }
-
-        .nav-back {
-            color: white;
-            text-decoration: none;
-            padding: 9px 16px;
-            border: 1px solid rgba(255,255,255,0.4);
-            border-radius: 7px;
-        }
-
-        .nav-back:hover {
-            background: white;
-            color: #142c50;
-        }
-
-        /* Main layout */
         .main-container {
             max-width: 1250px;
-            margin: 40px auto;
-            padding: 0 18px;
+            margin: 35px auto;
+            padding: 0 20px;
         }
 
-        /* Page header */
+        /* PAGE HEADER */
+
         .page-header {
-            background: linear-gradient(120deg, #142c50, #2563a6);
+            background: linear-gradient(120deg, #14213d, #1e497d, #2563eb);
             color: white;
-            padding: 30px;
             border-radius: 15px;
+            padding: 30px;
             margin-bottom: 25px;
-            box-shadow: 0 8px 25px rgba(20,44,80,0.12);
+            box-shadow: 0 8px 25px rgba(20, 33, 61, 0.12);
         }
 
-        .page-header h1 {
-            font-size: 28px;
-            font-weight: 700;
+        .page-header h2 {
+            font-weight: 750;
+            margin-bottom: 8px;
         }
 
         .page-header p {
@@ -186,199 +386,228 @@ mysqli_stmt_close($stmt);
             margin-bottom: 0;
         }
 
-        .project-label {
-            color: #bfdbfe;
-            font-size: 13px;
-            margin-bottom: 7px;
-        }
-
-        /* Statistics */
-        .stat-card {
-            background: white;
-            border: 1px solid #e5eaf2;
-            border-radius: 12px;
-            padding: 20px;
-            height: 100%;
-            box-shadow: 0 4px 15px rgba(20,44,80,0.04);
-        }
-
-        .stat-icon {
-            width: 45px;
-            height: 45px;
+        .call-info {
+            background: rgba(255,255,255,0.12);
+            padding: 15px;
             border-radius: 10px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 22px;
+            margin-top: 20px;
+        }
+
+        /* STATISTICS */
+
+        .stat-card {
+            border: none;
+            border-radius: 13px;
+            background: white;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.05);
+            transition: 0.25s ease;
+            height: 100%;
+        }
+
+        .stat-card:hover {
+            transform: translateY(-4px);
+        }
+
+        .stat-card .card-body {
+            padding: 22px;
         }
 
         .stat-number {
-            font-size: 26px;
-            font-weight: 700;
-            color: #142c50;
-            margin-top: 12px;
+            font-size: 30px;
+            font-weight: 800;
+            margin-bottom: 3px;
         }
 
         .stat-label {
             color: #718096;
             font-size: 13px;
+            font-weight: 600;
         }
 
-        /* Applicants panel */
-        .applicants-panel {
-            background: white;
-            border: 1px solid #e5eaf2;
-            border-radius: 14px;
+        .stat-icon {
+            font-size: 32px;
+        }
+
+        /* APPLICANTS TABLE */
+
+        .applicants-card {
+            border: none;
+            border-radius: 13px;
             overflow: hidden;
-            box-shadow: 0 5px 18px rgba(20,44,80,0.05);
-            margin-top: 25px;
+            box-shadow: 0 5px 20px rgba(0,0,0,0.05);
         }
 
-        .panel-heading {
-            padding: 22px;
-            border-bottom: 1px solid #edf1f6;
+        .applicants-card .card-header {
+            background: white;
+            padding: 20px;
+            border-bottom: 1px solid #e8edf4;
         }
 
-        .panel-heading h4 {
-            color: #142c50;
-            font-weight: 700;
-            margin-bottom: 5px;
-        }
-
-        .search-input {
-            border: 1px solid #d7dfeb;
-            border-radius: 8px;
-            padding: 11px 14px;
-        }
-
-        .search-input:focus {
-            border-color: #3b82f6;
-            box-shadow: 0 0 0 3px rgba(59,130,246,0.12);
-        }
-
-        /* Table */
-        .table-responsive {
-            padding: 0 20px 20px;
-        }
-
-        .table {
-            vertical-align: middle;
-            margin-top: 15px;
-            min-width: 950px;
+        .applicants-card .card-header h5 {
+            color: #173f73;
+            font-weight: 750;
+            margin: 0;
         }
 
         .table thead th {
             background: #f1f5f9;
-            color: #34445c;
-            font-size: 13px;
-            padding: 15px 12px;
-            border-bottom: 1px solid #dfe6ef;
+            color: #526174;
+            font-size: 12px;
+            font-weight: 750;
+            text-transform: uppercase;
+            padding: 15px;
             white-space: nowrap;
         }
 
         .table tbody td {
-            padding: 15px 12px;
-            color: #526176;
+            padding: 16px 15px;
+            vertical-align: middle;
             font-size: 13px;
-            border-bottom: 1px solid #edf1f6;
         }
 
         .table tbody tr:hover {
-            background: #f8fafc;
+            background: #f8fbff;
         }
 
         .applicant-name {
-            font-weight: 700;
-            color: #142c50;
+            font-weight: 750;
+            color: #173f73;
         }
+
+        .applicant-email {
+            font-size: 12px;
+            color: #718096;
+        }
+
+        /* STATUS BADGES */
 
         .status-badge {
             display: inline-block;
-            padding: 6px 11px;
-            border-radius: 20px;
+            padding: 7px 12px;
+            border-radius: 30px;
             font-size: 11px;
-            font-weight: 700;
-            white-space: nowrap;
+            font-weight: 750;
         }
 
         .status-pending {
-            background: #fef3c7;
-            color: #92400e;
+            background: #fff3cd;
+            color: #946200;
         }
 
         .status-shortlisted {
-            background: #dcfce7;
-            color: #15803d;
+            background: #d1fae5;
+            color: #087443;
         }
 
         .status-rejected {
             background: #fee2e2;
-            color: #b91c1c;
+            color: #b42318;
         }
 
+        /* ACTION BUTTONS */
+
         .btn-shortlist {
-            background: #16a34a;
+            background: #16845b;
             color: white;
             border: none;
-            padding: 7px 11px;
-            border-radius: 6px;
+            border-radius: 7px;
+            padding: 8px 12px;
             font-size: 12px;
+            font-weight: 700;
         }
 
         .btn-shortlist:hover {
-            background: #15803d;
+            background: #116b49;
             color: white;
         }
 
         .btn-reject {
-            background: #dc2626;
+            background: #dc3545;
             color: white;
             border: none;
-            padding: 7px 11px;
-            border-radius: 6px;
+            border-radius: 7px;
+            padding: 8px 12px;
             font-size: 12px;
+            font-weight: 700;
         }
 
         .btn-reject:hover {
-            background: #b91c1c;
+            background: #bb2635;
             color: white;
         }
 
+        .decision-actions form {
+            display: inline-block;
+            margin: 2px;
+        }
+
+        /* MOTIVATION */
+
+        .motivation-text {
+            max-width: 220px;
+            white-space: normal;
+            line-height: 1.5;
+            color: #64748b;
+        }
+
+        /* EMPTY STATE */
+
         .empty-state {
-            padding: 55px 20px;
             text-align: center;
+            padding: 55px 20px;
         }
 
         .empty-state i {
             font-size: 55px;
-            color: #94a3b8;
+            color: #9db5d1;
         }
 
-        .empty-state h4 {
-            color: #142c50;
-            font-weight: 700;
+        .empty-state h5 {
+            color: #173f73;
             margin-top: 15px;
+            font-weight: 750;
         }
 
-        .footer-note {
-            text-align: center;
-            color: #8491a3;
-            font-size: 13px;
-            padding: 25px 0;
+        /* SEARCH */
+
+        .search-box {
+            max-width: 300px;
         }
 
-        @media(max-width: 576px) {
+        /* RESPONSIVENESS */
+
+        @media(max-width: 768px) {
 
             .main-container {
-                margin: 25px auto;
+                margin-top: 20px;
+                padding: 0 12px;
             }
 
             .page-header {
-                padding: 23px;
+                padding: 22px;
             }
 
-            .page-header h1 {
-                font-size: 23px;
+            .page-header h2 {
+                font-size: 22px;
+            }
+
+            .table {
+                min-width: 950px;
+            }
+
+            .search-box {
+                max-width: 100%;
+                width: 100%;
+            }
+
+        }
+
+        @media(prefers-reduced-motion: reduce) {
+            *,
+            *::before,
+            *::after {
+                animation: none !important;
+                transition: none !important;
             }
         }
 
@@ -389,170 +618,273 @@ mysqli_stmt_close($stmt);
 <body>
 
 <!-- NAVIGATION -->
-<nav class="top-navbar">
-
-    <div class="container d-flex justify-content-between align-items-center">
-
-        <a href="dashboard.php" class="brand">
-            <i class="bi bi-diagram-3-fill"></i>
-            GrantConnect
-        </a>
-
-        <a href="view_calls.php" class="nav-back">
-            <i class="bi bi-arrow-left"></i>
-            Collaboration Calls
-        </a>
-
-    </div>
-
-</nav>
+<?php include("navbar.php"); ?>
 
 
 <div class="main-container">
 
-    <!-- PAGE HEADER -->
+    <!-- =====================================
+         PAGE HEADER
+    ====================================== -->
+
     <div class="page-header">
 
-        <div class="project-label">
-            APPLICANT MANAGEMENT
-        </div>
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
 
-        <h1>
-            <i class="bi bi-people-fill me-2"></i>
-            Manage Applicants
-        </h1>
+            <div>
 
-        <h5 class="mt-3 mb-2">
-            <?php echo htmlspecialchars($project_title); ?>
-        </h5>
+                <span class="badge bg-light text-primary mb-3">
+                    <i class="bi bi-people-fill me-1"></i>
+                    Research Collaboration Management
+                </span>
 
-        <p>
-            Research Area:
-            <?php echo htmlspecialchars($research_area); ?>
-        </p>
+                <h2>
+                    <i class="bi bi-person-lines-fill me-2"></i>
+                    Manage Applicants
+                </h2>
 
-        <p class="mt-3">
-            Review applications, assess researcher motivation and
-            select suitable collaboration team members.
-        </p>
+                <p>
+                    Review applications and select suitable researchers
+                    for your collaboration project.
+                </p>
 
-    </div>
+            </div>
 
+            <div class="text-end">
 
-    <!-- STATISTICS -->
-    <div class="row g-3">
+                <a href="view_calls.php" class="btn btn-light">
 
-        <div class="col-md-3 col-6">
+                    <i class="bi bi-arrow-left me-1"></i>
+                    Back to Collaboration Calls
 
-            <div class="stat-card">
-
-                <div class="stat-icon bg-primary-subtle text-primary">
-                    <i class="bi bi-people-fill"></i>
-                </div>
-
-                <div class="stat-number">
-                    <?php echo $total_applicants; ?>
-                </div>
-
-                <div class="stat-label">
-                    Total Applicants
-                </div>
+                </a>
 
             </div>
 
         </div>
 
 
-        <div class="col-md-3 col-6">
+        <div class="call-info">
 
-            <div class="stat-card">
-
-                <div class="stat-icon bg-warning-subtle text-warning">
-                    <i class="bi bi-hourglass-split"></i>
-                </div>
-
-                <div class="stat-number">
-                    <?php echo $pending_count; ?>
-                </div>
-
-                <div class="stat-label">
-                    Pending
-                </div>
-
-            </div>
-
-        </div>
-
-
-        <div class="col-md-3 col-6">
-
-            <div class="stat-card">
-
-                <div class="stat-icon bg-success-subtle text-success">
-                    <i class="bi bi-person-check-fill"></i>
-                </div>
-
-                <div class="stat-number">
-                    <?php echo $shortlisted_count; ?>
-                </div>
-
-                <div class="stat-label">
-                    Shortlisted
-                </div>
-
-            </div>
-
-        </div>
-
-
-        <div class="col-md-3 col-6">
-
-            <div class="stat-card">
-
-                <div class="stat-icon bg-danger-subtle text-danger">
-                    <i class="bi bi-person-x-fill"></i>
-                </div>
-
-                <div class="stat-number">
-                    <?php echo $rejected_count; ?>
-                </div>
-
-                <div class="stat-label">
-                    Rejected
-                </div>
-
-            </div>
-
-        </div>
-
-    </div>
-
-
-    <!-- APPLICANTS TABLE -->
-    <div class="applicants-panel">
-
-        <div class="panel-heading">
-
-            <div class="row align-items-center g-3">
+            <div class="row g-3">
 
                 <div class="col-md-6">
 
-                    <h4>Researcher Applications</h4>
+                    <small class="text-white-50">
+                        COLLABORATION PROJECT
+                    </small>
+
+                    <h5 class="fw-bold mt-1 mb-0">
+                        <?php echo e($project_title); ?>
+                    </h5>
+
+                </div>
+
+                <div class="col-md-6">
+
+                    <small class="text-white-50">
+                        RESEARCH AREA
+                    </small>
+
+                    <h5 class="fw-bold mt-1 mb-0">
+                        <?php echo e($research_area); ?>
+                    </h5>
+
+                </div>
+
+            </div>
+
+        </div>
+
+    </div>
+
+
+    <!-- =====================================
+         SUCCESS / ERROR MESSAGES
+    ====================================== -->
+
+    <?php if ($message !== ""): ?>
+
+        <div class="alert alert-<?php echo e($message_type); ?> alert-dismissible fade show">
+
+            <?php if ($message_type === "success"): ?>
+
+                <i class="bi bi-check-circle-fill me-2"></i>
+
+            <?php else: ?>
+
+                <i class="bi bi-exclamation-circle-fill me-2"></i>
+
+            <?php endif; ?>
+
+            <?php echo e($message); ?>
+
+            <button
+                type="button"
+                class="btn-close"
+                data-bs-dismiss="alert"
+            ></button>
+
+        </div>
+
+    <?php endif; ?>
+
+
+    <!-- =====================================
+         APPLICATION STATISTICS
+    ====================================== -->
+
+    <div class="row g-3 mb-4">
+
+        <!-- TOTAL APPLICANTS -->
+
+        <div class="col-md-3 col-sm-6">
+
+            <div class="card stat-card">
+
+                <div class="card-body d-flex justify-content-between align-items-center">
+
+                    <div>
+
+                        <div class="stat-number text-primary">
+                            <?php echo $total_applicants; ?>
+                        </div>
+
+                        <div class="stat-label">
+                            Total Applicants
+                        </div>
+
+                    </div>
+
+                    <i class="bi bi-people-fill stat-icon text-primary"></i>
+
+                </div>
+
+            </div>
+
+        </div>
+
+
+        <!-- PENDING -->
+
+        <div class="col-md-3 col-sm-6">
+
+            <div class="card stat-card">
+
+                <div class="card-body d-flex justify-content-between align-items-center">
+
+                    <div>
+
+                        <div class="stat-number text-warning">
+                            <?php echo $pending_count; ?>
+                        </div>
+
+                        <div class="stat-label">
+                            Pending Applications
+                        </div>
+
+                    </div>
+
+                    <i class="bi bi-hourglass-split stat-icon text-warning"></i>
+
+                </div>
+
+            </div>
+
+        </div>
+
+
+        <!-- SHORTLISTED -->
+
+        <div class="col-md-3 col-sm-6">
+
+            <div class="card stat-card">
+
+                <div class="card-body d-flex justify-content-between align-items-center">
+
+                    <div>
+
+                        <div class="stat-number text-success">
+                            <?php echo $shortlisted_count; ?>
+                        </div>
+
+                        <div class="stat-label">
+                            Shortlisted Members
+                        </div>
+
+                    </div>
+
+                    <i class="bi bi-check-circle-fill stat-icon text-success"></i>
+
+                </div>
+
+            </div>
+
+        </div>
+
+
+        <!-- REJECTED -->
+
+        <div class="col-md-3 col-sm-6">
+
+            <div class="card stat-card">
+
+                <div class="card-body d-flex justify-content-between align-items-center">
+
+                    <div>
+
+                        <div class="stat-number text-danger">
+                            <?php echo $rejected_count; ?>
+                        </div>
+
+                        <div class="stat-label">
+                            Rejected Applications
+                        </div>
+
+                    </div>
+
+                    <i class="bi bi-x-circle-fill stat-icon text-danger"></i>
+
+                </div>
+
+            </div>
+
+        </div>
+
+    </div>
+
+
+    <!-- =====================================
+         APPLICANTS TABLE
+    ====================================== -->
+
+    <div class="card applicants-card">
+
+        <div class="card-header">
+
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+
+                <div>
+
+                    <h5>
+                        <i class="bi bi-person-check-fill me-2"></i>
+                        Collaboration Applicants
+                    </h5>
 
                     <small class="text-muted">
-                        Review and manage researchers who applied to your call.
+                        Review applicant details and make your decisions.
                     </small>
 
                 </div>
 
 
-                <div class="col-md-6">
+                <div class="search-box">
 
                     <input
                         type="text"
                         id="applicantSearch"
-                        class="form-control search-input"
-                        placeholder="Search by name, email or institution..."
+                        class="form-control"
+                        placeholder="Search applicants..."
                     >
 
                 </div>
@@ -562,254 +894,388 @@ mysqli_stmt_close($stmt);
         </div>
 
 
-        <?php if ($total_applicants > 0): ?>
+        <div class="card-body p-0">
 
-            <div class="table-responsive">
+            <?php if ($total_applicants > 0): ?>
 
-                <table class="table" id="applicantsTable">
+                <div class="table-responsive">
 
-                    <thead>
+                    <table class="table table-hover mb-0" id="applicantsTable">
 
-                        <tr>
-                            <th>#</th>
-                            <th>Applicant</th>
-                            <th>Email</th>
-                            <th>Institution</th>
-                            <th>Motivation</th>
-                            <th>Applied On</th>
-                            <th>Status</th>
-                            <th>Actions</th>
-                        </tr>
+                        <thead>
 
-                    </thead>
+                            <tr>
 
-                    <tbody>
+                                <th>#</th>
 
-                        <?php $number = 1; ?>
+                                <th>Applicant</th>
 
-                        <?php foreach ($applicants as $row): ?>
+                                <th>Institution</th>
 
-                            <?php
-                                $application_id = (int) $row['application_id'];
+                                <th>Phone</th>
 
-                                $applicant_name = (string) ($row['full_name'] ?? "");
-                                $applicant_email = (string) ($row['email'] ?? "");
-                                $institution = (string) ($row['institution'] ?? "");
-                                $motivation = (string) ($row['motivation'] ?? "");
-                                $application_date = (string) ($row['application_date'] ?? "");
+                                <th>Motivation</th>
 
-                                $current_status = trim((string) ($row['status'] ?? "Pending"));
-                                $status_key = strtolower($current_status);
+                                <th>Date Applied</th>
 
-                                if ($status_key === "shortlisted") {
-                                    $status_class = "status-shortlisted";
-                                    $status_label = "Shortlisted";
-                                } elseif ($status_key === "rejected") {
-                                    $status_class = "status-rejected";
-                                    $status_label = "Rejected";
-                                } else {
-                                    $status_class = "status-pending";
-                                    $status_label = "Pending";
-                                }
-                            ?>
+                                <th>Status</th>
 
-                            <tr class="applicant-row">
-
-                                <td><?php echo $number++; ?></td>
-
-                                <td>
-                                    <span class="applicant-name">
-                                        <?php echo htmlspecialchars($applicant_name); ?>
-                                    </span>
-                                </td>
-
-                                <td>
-                                    <?php echo htmlspecialchars($applicant_email); ?>
-                                </td>
-
-                                <td>
-                                    <?php echo htmlspecialchars($institution); ?>
-                                </td>
-
-                                <td style="max-width:220px; white-space:normal;">
-
-                                    <?php echo nl2br(htmlspecialchars($motivation)); ?>
-
-                                </td>
-
-                                <td>
-                                    <?php echo htmlspecialchars($application_date); ?>
-                                </td>
-
-                                <td>
-
-                                    <span class="status-badge <?php echo $status_class; ?>">
-
-                                        <?php echo htmlspecialchars($status_label); ?>
-
-                                    </span>
-
-                                </td>
-
-                                <td>
-
-                                    <div class="d-flex gap-2 flex-wrap">
-
-                                        <?php if ($status_key !== "shortlisted"): ?>
-
-                                            <form method="POST"
-                                                  action="shortlist_members.php"
-                                                  onsubmit="return confirm('Are you sure you want to shortlist this applicant?');">
-
-                                                <input type="hidden"
-                                                       name="application_id"
-                                                       value="<?php echo $application_id; ?>">
-
-                                                <input type="hidden"
-                                                       name="call_id"
-                                                       value="<?php echo $call_id; ?>">
-
-                                                <button type="submit"
-                                                        name="shortlist_application"
-                                                        class="btn-shortlist">
-
-                                                    <i class="bi bi-check-circle me-1"></i>
-                                                    Shortlist
-
-                                                </button>
-
-                                            </form>
-
-                                        <?php endif; ?>
-
-
-                                        <?php if ($status_key !== "rejected"): ?>
-
-                                            <form method="POST"
-                                                  action="reject_application.php"
-                                                  onsubmit="return confirm('Are you sure you want to reject this application?');">
-
-                                                <input type="hidden"
-                                                       name="application_id"
-                                                       value="<?php echo $application_id; ?>">
-
-                                                <input type="hidden"
-                                                       name="call_id"
-                                                       value="<?php echo $call_id; ?>">
-
-                                                <button type="submit"
-                                                        name="reject_application"
-                                                        class="btn-reject">
-
-                                                    <i class="bi bi-x-circle me-1"></i>
-                                                    Reject
-
-                                                </button>
-
-                                            </form>
-
-                                        <?php endif; ?>
-
-                                    </div>
-
-                                </td>
+                                <th>Actions</th>
 
                             </tr>
 
-                        <?php endforeach; ?>
+                        </thead>
 
-                    </tbody>
 
-                </table>
+                        <tbody>
 
-                <div id="noResults"
-                     class="text-center text-muted py-4"
-                     style="display:none;">
+                            <?php
+                            $counter = 1;
 
-                    No matching applicants found.
+                            foreach ($applicants as $applicant):
+
+                                $application_id = (int)$applicant['application_id'];
+
+                                $status = trim($applicant['status'] ?? 'Pending');
+
+                                $status_key = strtolower($status);
+
+                                if ($status_key === 'shortlisted') {
+                                    $badge_class = 'status-shortlisted';
+                                    $status_label = 'Shortlisted';
+
+                                } elseif ($status_key === 'rejected') {
+                                    $badge_class = 'status-rejected';
+                                    $status_label = 'Rejected';
+
+                                } else {
+                                    $badge_class = 'status-pending';
+                                    $status_label = 'Pending';
+                                }
+
+                            ?>
+
+                                <tr>
+
+                                    <!-- NUMBER -->
+
+                                    <td>
+                                        <?php echo $counter++; ?>
+                                    </td>
+
+
+                                    <!-- APPLICANT -->
+
+                                    <td>
+
+                                        <div class="applicant-name">
+                                            <?php echo e($applicant['full_name']); ?>
+                                        </div>
+
+                                        <div class="applicant-email">
+                                            <?php echo e($applicant['email']); ?>
+                                        </div>
+
+                                    </td>
+
+
+                                    <!-- INSTITUTION -->
+
+                                    <td>
+                                        <?php echo e($applicant['institution']); ?>
+                                    </td>
+
+
+                                    <!-- PHONE -->
+
+                                    <td>
+                                        <?php echo e($applicant['phone_number']); ?>
+                                    </td>
+
+
+                                    <!-- MOTIVATION -->
+
+                                    <td>
+
+                                        <div class="motivation-text">
+
+                                            <?php
+                                            $motivation = $applicant['motivation'] ?? '';
+
+                                            if ($motivation !== '') {
+                                                echo e($motivation);
+                                            } else {
+                                                echo '<span class="text-muted">No motivation provided</span>';
+                                            }
+                                            ?>
+
+                                        </div>
+
+                                    </td>
+
+
+                                    <!-- DATE -->
+
+                                    <td>
+
+                                        <?php
+
+                                        if (!empty($applicant['application_date'])) {
+
+                                            echo e(
+                                                date(
+                                                    'd M Y',
+                                                    strtotime($applicant['application_date'])
+                                                )
+                                            );
+
+                                        } else {
+
+                                            echo "Not available";
+
+                                        }
+
+                                        ?>
+
+                                    </td>
+
+
+                                    <!-- STATUS -->
+
+                                    <td>
+
+                                        <span class="status-badge <?php echo e($badge_class); ?>">
+
+                                            <?php echo e($status_label); ?>
+
+                                        </span>
+
+                                    </td>
+
+
+                                    <!-- ACTIONS -->
+
+                                    <td>
+
+                                        <div class="decision-actions">
+
+                                            <?php if (
+                                                $status_key !== 'shortlisted' &&
+                                                $status_key !== 'rejected'
+                                            ): ?>
+
+                                                <!-- SHORTLIST FORM -->
+
+                                                <form
+                                                    method="POST"
+                                                    action="view_applicants.php?call_id=<?php echo $call_id; ?>"
+                                                    onsubmit="return confirm('Are you sure you want to shortlist this applicant?');"
+                                                >
+
+                                                    <input
+                                                        type="hidden"
+                                                        name="csrf_token"
+                                                        value="<?php echo e($csrf_token); ?>"
+                                                    >
+
+                                                    <input
+                                                        type="hidden"
+                                                        name="call_id"
+                                                        value="<?php echo $call_id; ?>"
+                                                    >
+
+                                                    <input
+                                                        type="hidden"
+                                                        name="application_id"
+                                                        value="<?php echo $application_id; ?>"
+                                                    >
+
+                                                    <input
+                                                        type="hidden"
+                                                        name="decision"
+                                                        value="Shortlisted"
+                                                    >
+
+                                                    <button
+                                                        type="submit"
+                                                        class="btn-shortlist"
+                                                    >
+
+                                                        <i class="bi bi-check-circle me-1"></i>
+                                                        Shortlist
+
+                                                    </button>
+
+                                                </form>
+
+
+                                                <!-- REJECT FORM -->
+
+                                                <form
+                                                    method="POST"
+                                                    action="view_applicants.php?call_id=<?php echo $call_id; ?>"
+                                                    onsubmit="return confirm('Are you sure you want to reject this application?');"
+                                                >
+
+                                                    <input
+                                                        type="hidden"
+                                                        name="csrf_token"
+                                                        value="<?php echo e($csrf_token); ?>"
+                                                    >
+
+                                                    <input
+                                                        type="hidden"
+                                                        name="call_id"
+                                                        value="<?php echo $call_id; ?>"
+                                                    >
+
+                                                    <input
+                                                        type="hidden"
+                                                        name="application_id"
+                                                        value="<?php echo $application_id; ?>"
+                                                    >
+
+                                                    <input
+                                                        type="hidden"
+                                                        name="decision"
+                                                        value="Rejected"
+                                                    >
+
+                                                    <button
+                                                        type="submit"
+                                                        class="btn-reject"
+                                                    >
+
+                                                        <i class="bi bi-x-circle me-1"></i>
+                                                        Reject
+
+                                                    </button>
+
+                                                </form>
+
+
+                                            <?php elseif ($status_key === 'shortlisted'): ?>
+
+                                                <span class="badge bg-success p-2">
+
+                                                    <i class="bi bi-check-circle-fill me-1"></i>
+                                                    Shortlisted
+
+                                                </span>
+
+
+                                            <?php elseif ($status_key === 'rejected'): ?>
+
+                                                <span class="badge bg-danger p-2">
+
+                                                    <i class="bi bi-x-circle-fill me-1"></i>
+                                                    Rejected
+
+                                                </span>
+
+                                            <?php endif; ?>
+
+                                        </div>
+
+                                    </td>
+
+                                </tr>
+
+                            <?php endforeach; ?>
+
+                        </tbody>
+
+                    </table>
 
                 </div>
 
-            </div>
 
-        <?php else: ?>
+            <?php else: ?>
 
-            <div class="empty-state">
+                <!-- EMPTY STATE -->
 
-                <i class="bi bi-person-plus"></i>
+                <div class="empty-state">
 
-                <h4>No Applicants Yet</h4>
+                    <i class="bi bi-people"></i>
 
-                <p class="text-muted">
-                    Researchers have not applied to this collaboration call yet.
-                    Applications will appear here when submitted.
-                </p>
+                    <h5>No Applicants Yet</h5>
 
-                <a href="view_calls.php" class="btn btn-primary mt-3">
-                    Back to Collaboration Calls
-                </a>
+                    <p class="text-muted">
 
-            </div>
+                        No researchers have applied to this collaboration call.
 
-        <?php endif; ?>
+                        Once researchers submit applications, their details
+                        will appear here.
+
+                    </p>
+
+                    <a href="view_calls.php" class="btn btn-primary mt-2">
+
+                        <i class="bi bi-arrow-left me-1"></i>
+                        Back to Collaboration Calls
+
+                    </a>
+
+                </div>
+
+            <?php endif; ?>
+
+        </div>
 
     </div>
 
 
-    <div class="footer-note">
 
-        <i class="bi bi-shield-check me-1"></i>
+    <!-- FOOTER -->
 
-        GrantConnect – Research Collaboration Management
+    <footer class="text-center text-muted small mt-4 mb-4">
 
-    </div>
+        &copy; <?php echo date("Y"); ?> GrantConnect.
+        All Rights Reserved.
+
+    </footer>
 
 </div>
 
 
-<!-- SEARCH SCRIPT -->
+<!-- BOOTSTRAP JAVASCRIPT -->
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+
+
+<!-- APPLICANT SEARCH -->
+
 <script>
 
-    const applicantSearch =
-        document.getElementById("applicantSearch");
+document.addEventListener("DOMContentLoaded", function () {
 
-    if (applicantSearch) {
+    const searchInput = document.getElementById("applicantSearch");
 
-        applicantSearch.addEventListener("input", function() {
+    const table = document.getElementById("applicantsTable");
 
-            const searchValue = this.value.toLowerCase().trim();
+    if (searchInput && table) {
 
-            const rows = document.querySelectorAll(".applicant-row");
+        searchInput.addEventListener("keyup", function () {
 
-            let visibleCount = 0;
+            const searchValue = this.value.toLowerCase();
 
-            rows.forEach(function(row) {
+            const rows = table.querySelectorAll("tbody tr");
 
-                const rowText = row.innerText.toLowerCase();
+            rows.forEach(function (row) {
 
-                if (rowText.includes(searchValue)) {
+                const rowText = row.textContent.toLowerCase();
 
-                    row.style.display = "";
-                    visibleCount++;
-
-                } else {
-
-                    row.style.display = "none";
-
-                }
+                row.style.display = rowText.includes(searchValue)
+                    ? ""
+                    : "none";
 
             });
-
-            const noResults = document.getElementById("noResults");
-
-            if (noResults) {
-                noResults.style.display =
-                    visibleCount === 0 ? "block" : "none";
-            }
 
         });
 
     }
+
+});
 
 </script>
 

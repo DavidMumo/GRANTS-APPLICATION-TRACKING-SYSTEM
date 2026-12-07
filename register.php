@@ -21,8 +21,7 @@ $full_name = trim($_POST['full_name'] ?? '');
 $email = trim($_POST['email'] ?? '');
 $phone_number = trim($_POST['phone_number'] ?? '');
 $institution = trim($_POST['institution'] ?? '');
-$orcid_link = trim($_POST['orcid_link'] ?? '');
-$linkedin_link = trim($_POST['linkedin_link'] ?? '');
+$professional_profile_link = trim($_POST['professional_profile_link'] ?? '');
 $bio = trim($_POST['bio'] ?? '');
 $specialization = trim($_POST['specialization'] ?? '');
 $highest_degree = trim($_POST['highest_degree'] ?? '');
@@ -53,6 +52,7 @@ if (isset($_POST['register'])) {
         $email === "" ||
         $phone_number === "" ||
         $institution === "" ||
+        $professional_profile_link === "" ||
         $password === "" ||
         $specialization === "" ||
         $highest_degree === ""
@@ -102,33 +102,25 @@ if (isset($_POST['register'])) {
         $message_type = "error";
 
     } elseif (
-        $orcid_link !== "" &&
-        (
-            !filter_var($orcid_link, FILTER_VALIDATE_URL) ||
-            !in_array(
-                strtolower(parse_url($orcid_link, PHP_URL_SCHEME) ?? ''),
-                ['http', 'https'],
-                true
-            )
+        !filter_var($professional_profile_link, FILTER_VALIDATE_URL) ||
+        !in_array(
+            strtolower(parse_url($professional_profile_link, PHP_URL_SCHEME) ?? ''),
+            ['http', 'https'],
+            true
+        ) ||
+        !in_array(
+            strtolower(parse_url($professional_profile_link, PHP_URL_HOST) ?? ''),
+            [
+                'orcid.org',
+                'www.orcid.org',
+                'linkedin.com',
+                'www.linkedin.com'
+            ],
+            true
         )
     ) {
 
-        $message = "Please enter a valid ORCID profile URL beginning with http:// or https://.";
-        $message_type = "error";
-
-    } elseif (
-        $linkedin_link !== "" &&
-        (
-            !filter_var($linkedin_link, FILTER_VALIDATE_URL) ||
-            !in_array(
-                strtolower(parse_url($linkedin_link, PHP_URL_SCHEME) ?? ''),
-                ['http', 'https'],
-                true
-            )
-        )
-    ) {
-
-        $message = "Please enter a valid LinkedIn profile URL beginning with http:// or https://.";
+        $message = "Please enter a valid ORCID or LinkedIn profile URL beginning with https://.";
         $message_type = "error";
 
     } else {
@@ -175,13 +167,12 @@ if (isset($_POST['register'])) {
                         institution,
                         password,
                         role,
-                        orcid_link,
-                        linkedin_link,
+                        professional_profile_link,
                         bio,
                         specialization,
                         highest_degree
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                 );
 
                 if (!$insert) {
@@ -194,15 +185,14 @@ if (isset($_POST['register'])) {
                 } else {
 
                     $insert->bind_param(
-                        "sssssssssss",
+                        "ssssssssss",
                         $full_name,
                         $email,
                         $phone_number,
                         $institution,
                         $hashed_password,
                         $role,
-                        $orcid_link,
-                        $linkedin_link,
+                        $professional_profile_link,
                         $bio,
                         $specialization,
                         $highest_degree
@@ -220,8 +210,7 @@ if (isset($_POST['register'])) {
                         $email = "";
                         $phone_number = "";
                         $institution = "";
-                        $orcid_link = "";
-                        $linkedin_link = "";
+                        $professional_profile_link = "";
                         $bio = "";
                         $specialization = "";
                         $highest_degree = "";
@@ -401,7 +390,8 @@ form > .register-btn {
     grid-column: 1 / -1;
 }
 
-form > .mb-3.bio-field {
+form > .mb-3.bio-field,
+form > .mb-3.profile-field {
     grid-column: 1 / -1;
 }
 
@@ -611,7 +601,8 @@ select.form-control {
 
     form > .section-heading,
     form > .register-btn,
-    form > .mb-3.bio-field {
+    form > .mb-3.bio-field,
+    form > .mb-3.profile-field {
         grid-column: 1;
     }
 }
@@ -806,44 +797,25 @@ select.form-control {
 
             </h5>
 
-            <div class="mb-3">
+            <div class="mb-3 profile-field">
 
                 <label class="form-label">
-                    ORCID Profile Link
-                    <span class="text-muted">(Optional)</span>
+                    ORCID or LinkedIn Profile URL *
                 </label>
 
                 <input
                     type="url"
-                    name="orcid_link"
+                    name="professional_profile_link"
                     class="form-control"
-                    placeholder="https://orcid.org/0000-0000-0000-0000"
-                    value="<?php echo e($orcid_link); ?>"
+                    placeholder="https://orcid.org/... or https://www.linkedin.com/in/..."
+                    value="<?php echo e($professional_profile_link); ?>"
+                    autocomplete="url"
+                    required
                 >
 
                 <small class="helper-text">
-                    Enter your ORCID researcher identification profile URL.
-                </small>
-
-            </div>
-
-            <div class="mb-3">
-
-                <label class="form-label">
-                    LinkedIn Profile Link
-                    <span class="text-muted">(Optional)</span>
-                </label>
-
-                <input
-                    type="url"
-                    name="linkedin_link"
-                    class="form-control"
-                    placeholder="https://www.linkedin.com/in/your-profile"
-                    value="<?php echo e($linkedin_link); ?>"
-                >
-
-                <small class="helper-text">
-                    Add your professional LinkedIn profile URL.
+                    Enter either your ORCID researcher profile URL or your LinkedIn professional profile URL.
+                    Only ORCID and LinkedIn profile links are accepted.
                 </small>
 
             </div>
@@ -851,7 +823,7 @@ select.form-control {
             <div class="mb-3 bio-field">
 
                 <label class="form-label">
-                    Bio
+                    Biography
                     <span class="text-muted">(Maximum 100 words)</span>
                 </label>
 
@@ -957,6 +929,7 @@ select.form-control {
                         class="btn password-toggle"
                         type="button"
                         onclick="togglePassword()"
+                        aria-label="Show or hide password"
                     >
 
                         <i class="bi bi-eye" id="eyeIcon"></i>
@@ -977,8 +950,7 @@ select.form-control {
             >
 
                 <i class="bi bi-person-plus-fill me-2"></i>
-
-                Register
+                Create Account
 
             </button>
 
