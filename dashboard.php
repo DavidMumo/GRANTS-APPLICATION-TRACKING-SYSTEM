@@ -911,58 +911,7 @@ if ($initials === '') {
         </div>
 
 
-        <!-- QUICK ACTIONS -->
-        <div class="card shadow-sm quick-actions mb-4">
-
-            <div class="card-header bg-primary text-white py-3">
-                <h5 class="mb-0">
-                    <i class="bi bi-lightning-fill"></i>
-                    Quick Actions
-                </h5>
-            </div>
-
-            <div class="card-body p-4">
-
-                <p class="text-muted">
-                    Quickly access the main features of the system.
-                </p>
-
-                <a href="view_grants.php" class="btn btn-success m-2">
-                    <i class="bi bi-search"></i>
-                    View Grants
-                </a>
-
-                <a href="my_applications.php" class="btn btn-warning m-2">
-                    <i class="bi bi-file-earmark-text"></i>
-                    My Applications
-                </a>
-
-                <a href="create_call.php" class="btn btn-info m-2 text-white">
-                    <i class="bi bi-plus-circle"></i>
-                    Create Collaboration Call
-                </a>
-
-                <a href="view_calls.php" class="btn btn-secondary m-2">
-                    <i class="bi bi-people"></i>
-                    View Collaboration Calls
-                </a>
-
-                <!-- NEW: MY COLLABORATION CALLS -->
-                <a href="my_collaboration_calls.php" class="btn btn-primary m-2">
-                    <i class="bi bi-folder-check"></i>
-                    My Collaboration Calls
-                </a>
-
-                <a href="profile.php" class="btn btn-dark m-2">
-                    <i class="bi bi-person-circle"></i>
-                    My Profile
-                </a>
-
-            </div>
-
-        </div>
-
-
+        
         <!-- ABOUT THE SYSTEM -->
         <div class="card shadow-sm border-0 mb-4">
 
