@@ -26,35 +26,7 @@ if (session_status() == PHP_SESSION_NONE) {
 
             <ul class="navbar-nav ms-auto">
 
-                <li class="nav-item">
-                    <a class="nav-link" href="dashboard.php">
-                        Dashboard
-                    </a>
-                </li>
-
-                <li class="nav-item">
-                    <a class="nav-link" href="view_grants.php">
-                        Grants
-                    </a>
-                </li>
-
-                <li class="nav-item">
-                    <a class="nav-link" href="my_applications.php">
-                        My Applications
-                    </a>
-                </li>
-
-                <li class="nav-item">
-                    <a class="nav-link" href="create_call.php">
-                        Create Call
-                    </a>
-                </li>
-
-                <li class="nav-item">
-                    <a class="nav-link" href="view_calls.php">
-                        Collaboration Calls
-                    </a>
-                </li>
+               
 
                 <li class="nav-item">
                     <a class="nav-link" href="profile.php">

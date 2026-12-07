@@ -20,10 +20,17 @@ $profile_stmt = mysqli_prepare(
      LIMIT 1"
 );
 
+if (!$profile_stmt) {
+    die("Unable to retrieve profile information.");
+}
+
 mysqli_stmt_bind_param($profile_stmt, "i", $user_id);
 mysqli_stmt_execute($profile_stmt);
+
 $profile_result = mysqli_stmt_get_result($profile_stmt);
 $profile = mysqli_fetch_assoc($profile_result);
+
+mysqli_stmt_close($profile_stmt);
 
 $fullname = $profile['full_name']
     ?? $_SESSION['full_name']
@@ -37,8 +44,8 @@ $_SESSION['full_name'] = $fullname;
 $_SESSION['fullname'] = $fullname;
 
 // Dashboard statistics
-
-function getCount(mysqli $conn, string $sql): int {
+function getCount(mysqli $conn, string $sql): int
+{
     $result = mysqli_query($conn, $sql);
 
     if (!$result) {
@@ -50,7 +57,7 @@ function getCount(mysqli $conn, string $sql): int {
     return (int) ($row['total'] ?? 0);
 }
 
-
+// General system statistics
 $total_users = getCount(
     $conn,
     "SELECT COUNT(*) AS total FROM users"
@@ -68,14 +75,24 @@ $total_applications = getCount(
      WHERE user_id = $user_id"
 );
 
+// All collaboration calls in the system
 $total_calls = getCount(
     $conn,
     "SELECT COUNT(*) AS total FROM collaboration_calls"
 );
 
+// Collaboration calls created by the logged-in researcher
+$my_total_calls = getCount(
+    $conn,
+    "SELECT COUNT(*) AS total
+     FROM collaboration_calls
+     WHERE created_by = $user_id"
+);
+
 $total_collaborations = getCount(
     $conn,
-    "SELECT COUNT(*) AS total FROM collaboration_applications"
+    "SELECT COUNT(*) AS total
+     FROM collaboration_applications"
 );
 
 $total_shortlisted = getCount(
@@ -168,19 +185,17 @@ if ($initials === '') {
             font-weight: bold;
             color: white;
             border: 4px solid rgba(255,255,255,0.2);
+            overflow: hidden;
         }
 
-        .profile-avatar {
-    overflow: hidden;
-}
+        .profile-picture {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            border-radius: 50%;
+            display: block;
+        }
 
-.profile-picture {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    border-radius: 50%;
-    display: block;
-}
         .profile-name {
             font-size: 16px;
             font-weight: bold;
@@ -578,7 +593,7 @@ if ($initials === '') {
 
 <body>
 
-<!-- Existing top navigation -->
+<!-- EXISTING TOP NAVIGATION -->
 <?php include("navbar.php"); ?>
 
 <div class="dashboard-layout">
@@ -593,27 +608,30 @@ if ($initials === '') {
 
         <div class="profile-section">
 
-           <div class="profile-avatar">
-    <?php if (!empty($profile_picture) && file_exists(__DIR__ . "/" . $profile_picture)): ?>
+            <div class="profile-avatar">
 
-        <img
-            src="<?php echo htmlspecialchars($profile_picture); ?>"
-            alt="Profile Picture"
-            class="profile-picture"
-        >
+                <?php if (
+                    !empty($profile_picture) &&
+                    file_exists(__DIR__ . "/" . $profile_picture)
+                ): ?>
 
-    <?php else: ?>
+                    <img
+                        src="<?php echo htmlspecialchars($profile_picture); ?>"
+                        alt="Profile Picture"
+                        class="profile-picture"
+                    >
 
-        <?php echo htmlspecialchars($initials); ?>
+                <?php else: ?>
 
-    <?php endif; ?>
-</div>
+                    <?php echo htmlspecialchars($initials); ?>
+
+                <?php endif; ?>
+
+            </div>
 
             <div class="profile-name">
                 <?php echo htmlspecialchars($fullname); ?>
             </div>
-
-            
 
             <span class="profile-role">
                 <i class="bi bi-person-badge"></i>
@@ -654,6 +672,12 @@ if ($initials === '') {
             <a href="view_calls.php">
                 <i class="bi bi-people"></i>
                 Collaboration Calls
+            </a>
+
+            <!-- NEW: MY COLLABORATION CALLS -->
+            <a href="my_collaboration_calls.php">
+                <i class="bi bi-folder-check"></i>
+                My Collaboration Calls
             </a>
 
         </nav>
@@ -706,6 +730,12 @@ if ($initials === '') {
                         Find Collaborations
                     </a>
 
+                    <a href="my_collaboration_calls.php"
+                       class="hero-btn secondary-btn">
+                        <i class="bi bi-folder-check"></i>
+                        My Calls
+                    </a>
+
                 </div>
 
                 <span class="role-label">
@@ -750,6 +780,7 @@ if ($initials === '') {
 
         <div class="row">
 
+            <!-- TOTAL USERS -->
             <div class="col-md-6 col-xl-4 mb-4">
                 <div class="card stat-card shadow-sm border-start border-primary border-5">
                     <div class="card-body">
@@ -766,6 +797,7 @@ if ($initials === '') {
                 </div>
             </div>
 
+            <!-- AVAILABLE GRANTS -->
             <div class="col-md-6 col-xl-4 mb-4">
                 <div class="card stat-card shadow-sm border-start border-success border-5">
                     <div class="card-body">
@@ -782,6 +814,7 @@ if ($initials === '') {
                 </div>
             </div>
 
+            <!-- MY GRANT APPLICATIONS -->
             <div class="col-md-6 col-xl-4 mb-4">
                 <div class="card stat-card shadow-sm border-start border-warning border-5">
                     <div class="card-body">
@@ -798,6 +831,7 @@ if ($initials === '') {
                 </div>
             </div>
 
+            <!-- ALL COLLABORATION CALLS -->
             <div class="col-md-6 col-xl-4 mb-4">
                 <div class="card stat-card shadow-sm border-start border-info border-5">
                     <div class="card-body">
@@ -814,6 +848,33 @@ if ($initials === '') {
                 </div>
             </div>
 
+            <!-- NEW: MY COLLABORATION CALLS -->
+            <div class="col-md-6 col-xl-4 mb-4">
+                <div class="card stat-card shadow-sm border-start border-primary border-5">
+                    <div class="card-body">
+
+                        <div class="d-flex justify-content-between align-items-center">
+                            <div>
+                                <h6 class="text-muted">My Collaboration Calls</h6>
+                                <h2 class="fw-bold text-primary">
+                                    <?php echo $my_total_calls; ?>
+                                </h2>
+                            </div>
+
+                            <i class="bi bi-folder-check stat-icon text-primary"></i>
+                        </div>
+
+                        <a href="my_collaboration_calls.php"
+                           class="small text-decoration-none">
+                            Manage my calls
+                            <i class="bi bi-arrow-right"></i>
+                        </a>
+
+                    </div>
+                </div>
+            </div>
+
+            <!-- COLLABORATION APPLICATIONS -->
             <div class="col-md-6 col-xl-4 mb-4">
                 <div class="card stat-card shadow-sm border-start border-secondary border-5">
                     <div class="card-body">
@@ -830,6 +891,7 @@ if ($initials === '') {
                 </div>
             </div>
 
+            <!-- SHORTLISTED MEMBERS -->
             <div class="col-md-6 col-xl-4 mb-4">
                 <div class="card stat-card shadow-sm border-start border-danger border-5">
                     <div class="card-body">
@@ -883,6 +945,12 @@ if ($initials === '') {
                 <a href="view_calls.php" class="btn btn-secondary m-2">
                     <i class="bi bi-people"></i>
                     View Collaboration Calls
+                </a>
+
+                <!-- NEW: MY COLLABORATION CALLS -->
+                <a href="my_collaboration_calls.php" class="btn btn-primary m-2">
+                    <i class="bi bi-folder-check"></i>
+                    My Collaboration Calls
                 </a>
 
                 <a href="profile.php" class="btn btn-dark m-2">

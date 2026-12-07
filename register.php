@@ -6,6 +6,16 @@ require_once("db_connect.php");
 $message = "";
 $message_type = "";
 
+// CV upload configuration
+$upload_directory = __DIR__ . DIRECTORY_SEPARATOR . 'uploads'
+    . DIRECTORY_SEPARATOR . 'cvs';
+
+$max_cv_size = 7 * 1024 * 1024; // 7 MB
+
+$cv_filename = null;
+$cv_relative_path = null;
+$cv_destination = null;
+
 // Escape output safely
 function e(mixed $value): string
 {
@@ -123,9 +133,59 @@ if (isset($_POST['register'])) {
         $message = "Please enter a valid ORCID or LinkedIn profile URL beginning with https://.";
         $message_type = "error";
 
+    } elseif (
+        !isset($_FILES['cv']) ||
+        $_FILES['cv']['error'] !== UPLOAD_ERR_OK
+    ) {
+
+        $message = "Please upload your CV in PDF format.";
+        $message_type = "error";
+
+    } elseif (
+        $_FILES['cv']['size'] <= 0 ||
+        $_FILES['cv']['size'] > $max_cv_size
+    ) {
+
+        $message = "Your CV must not exceed 7 MB.";
+        $message_type = "error";
+
+    } elseif (
+        strtolower(pathinfo($_FILES['cv']['name'], PATHINFO_EXTENSION)) !== 'pdf'
+    ) {
+
+        $message = "Only PDF documents are accepted.";
+        $message_type = "error";
+
+    } elseif (!is_uploaded_file($_FILES['cv']['tmp_name'])) {
+
+        $message = "The uploaded CV could not be verified.";
+        $message_type = "error";
+
     } else {
 
-        // Check whether email already exists
+        // Verify actual PDF MIME type
+        if (!class_exists('finfo')) {
+
+            $message = "File verification is unavailable. Please contact the administrator.";
+            $message_type = "error";
+
+        } else {
+
+            $file_info = new finfo(FILEINFO_MIME_TYPE);
+            $mime_type = $file_info->file($_FILES['cv']['tmp_name']);
+
+            if ($mime_type !== 'application/pdf') {
+
+                $message = "The uploaded file is not a valid PDF document.";
+                $message_type = "error";
+
+            }
+        }
+    }
+
+    // Check whether email already exists
+    if ($message === "") {
+
         $check = $conn->prepare(
             "SELECT user_id FROM users WHERE email = ? LIMIT 1"
         );
@@ -149,86 +209,194 @@ if (isset($_POST['register'])) {
                 $message = "This email is already registered. Please log in.";
                 $message_type = "error";
 
-            } else {
-
-                // Hash password securely
-                $hashed_password = password_hash(
-                    $password,
-                    PASSWORD_DEFAULT
-                );
-
-                // Insert researcher and professional profile
-                $insert = $conn->prepare(
-                    "INSERT INTO users
-                    (
-                        full_name,
-                        email,
-                        phone_number,
-                        institution,
-                        password,
-                        role,
-                        professional_profile_link,
-                        bio,
-                        specialization,
-                        highest_degree
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-                );
-
-                if (!$insert) {
-
-                    error_log("Registration insert preparation failed: " . $conn->error);
-
-                    $message = "Unable to prepare registration. Please try again.";
-                    $message_type = "error";
-
-                } else {
-
-                    $insert->bind_param(
-                        "ssssssssss",
-                        $full_name,
-                        $email,
-                        $phone_number,
-                        $institution,
-                        $hashed_password,
-                        $role,
-                        $professional_profile_link,
-                        $bio,
-                        $specialization,
-                        $highest_degree
-                    );
-
-                    if ($insert->execute()) {
-
-                        $message = "Registration successful! You can now log in.";
-                        $message_type = "success";
-
-                        // Clear submitted form details
-                        $_POST = [];
-
-                        $full_name = "";
-                        $email = "";
-                        $phone_number = "";
-                        $institution = "";
-                        $professional_profile_link = "";
-                        $bio = "";
-                        $specialization = "";
-                        $highest_degree = "";
-                        $role = "Researcher";
-
-                    } else {
-
-                        error_log("Registration execution failed: " . $insert->error);
-
-                        $message = "Registration failed. Please try again.";
-                        $message_type = "error";
-                    }
-
-                    $insert->close();
-                }
             }
 
             $check->close();
+        }
+    }
+
+    // Prepare CV upload directory
+    if ($message === "") {
+
+        if (!is_dir($upload_directory)) {
+
+            if (
+                !mkdir($upload_directory, 0755, true) &&
+                !is_dir($upload_directory)
+            ) {
+
+                error_log("Unable to create CV directory: " . $upload_directory);
+
+                $message = "Unable to create the CV upload directory.";
+                $message_type = "error";
+            }
+        }
+
+        if (
+            $message === "" &&
+            (!is_dir($upload_directory) || !is_writable($upload_directory))
+        ) {
+
+            error_log("CV directory is not writable: " . $upload_directory);
+
+            $message = "The CV upload directory is not writable.";
+            $message_type = "error";
+        }
+    }
+
+    // Generate unique CV filename
+    if ($message === "") {
+
+        try {
+
+            $cv_filename = bin2hex(random_bytes(16)) . '.pdf';
+
+            $cv_relative_path = 'uploads/cvs/' . $cv_filename;
+
+            $cv_destination = $upload_directory
+                . DIRECTORY_SEPARATOR . $cv_filename;
+
+        } catch (Throwable $exception) {
+
+            error_log("CV filename generation error: " . $exception->getMessage());
+
+            $message = "Unable to prepare your CV upload.";
+            $message_type = "error";
+        }
+    }
+
+    // Save uploaded CV
+    if ($message === "" && $cv_destination !== null) {
+
+        if (!move_uploaded_file(
+            $_FILES['cv']['tmp_name'],
+            $cv_destination
+        )) {
+
+            error_log("CV upload failed: " . $cv_destination);
+
+            $message = "Unable to save your CV. Please try again.";
+            $message_type = "error";
+        }
+    }
+
+    // Continue registration after successful CV upload
+    if ($message === "") {
+
+        // Hash password securely
+        $hashed_password = password_hash(
+            $password,
+            PASSWORD_DEFAULT
+        );
+
+        // Public registration is restricted to Researchers
+        $role = "Researcher";
+
+        // Keep the combined profile field.
+        // Store it in the appropriate existing database column.
+        $orcid_link = null;
+        $linkedin_link = null;
+
+        $profile_host = strtolower(
+            parse_url($professional_profile_link, PHP_URL_HOST) ?? ''
+        );
+
+        if (
+            $profile_host === 'orcid.org' ||
+            $profile_host === 'www.orcid.org'
+        ) {
+
+            $orcid_link = $professional_profile_link;
+
+        } elseif (
+            $profile_host === 'linkedin.com' ||
+            $profile_host === 'www.linkedin.com'
+        ) {
+
+            $linkedin_link = $professional_profile_link;
+        }
+
+        // Match the existing users table columns
+        $insert = $conn->prepare(
+            "INSERT INTO users
+            (
+                full_name,
+                email,
+                phone_number,
+                institution,
+                password,
+                role,
+                orcid_link,
+                linkedin_link,
+                bio,
+                specialization,
+                highest_degree,
+                cv_path
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        );
+
+        if (!$insert) {
+
+            if ($cv_destination !== null && file_exists($cv_destination)) {
+                @unlink($cv_destination);
+            }
+
+            error_log("Registration insert preparation failed: " . $conn->error);
+
+            $message = "Unable to prepare registration. Please try again.";
+            $message_type = "error";
+
+        } else {
+
+            $insert->bind_param(
+                "ssssssssssss",
+                $full_name,
+                $email,
+                $phone_number,
+                $institution,
+                $hashed_password,
+                $role,
+                $orcid_link,
+                $linkedin_link,
+                $bio,
+                $specialization,
+                $highest_degree,
+                $cv_relative_path
+            );
+
+            if ($insert->execute()) {
+
+                $message = "Registration successful! You can now log in.";
+                $message_type = "success";
+
+                // Clear submitted form details
+                $_POST = [];
+
+                $full_name = "";
+                $email = "";
+                $phone_number = "";
+                $institution = "";
+                $professional_profile_link = "";
+                $bio = "";
+                $specialization = "";
+                $highest_degree = "";
+                $role = "Researcher";
+
+            } else {
+
+                error_log("Registration execution failed: " . $insert->error);
+
+                // Remove CV if database registration fails
+                if ($cv_destination !== null && file_exists($cv_destination)) {
+                    @unlink($cv_destination);
+                }
+
+                $message = "Registration failed. Please try again.";
+                $message_type = "error";
+            }
+
+            $insert->close();
         }
     }
 }
@@ -391,7 +559,8 @@ form > .register-btn {
 }
 
 form > .mb-3.bio-field,
-form > .mb-3.profile-field {
+form > .mb-3.profile-field,
+form > .mb-3.cv-field {
     grid-column: 1 / -1;
 }
 
@@ -602,7 +771,8 @@ select.form-control {
     form > .section-heading,
     form > .register-btn,
     form > .mb-3.bio-field,
-    form > .mb-3.profile-field {
+    form > .mb-3.profile-field,
+    form > .mb-3.cv-field {
         grid-column: 1;
     }
 }
@@ -687,7 +857,7 @@ select.form-control {
 
         <?php endif; ?>
 
-        <form method="POST" action="">
+        <form method="POST" action="" enctype="multipart/form-data">
 
             <!-- BASIC INFORMATION -->
 
@@ -898,6 +1068,34 @@ select.form-control {
 
             </div>
 
+            <!-- CV UPLOAD -->
+
+            <div class="mb-3 cv-field">
+
+                <label class="form-label">
+                    Upload Your CV (PDF) *
+                </label>
+
+                <input
+                    type="file"
+                    name="cv"
+                    id="cv"
+                    class="form-control"
+                    accept=".pdf,application/pdf"
+                    required
+                >
+
+                <small class="helper-text">
+                    Upload your academic or professional CV in PDF format.
+                    Maximum file size: 7 MB.
+                </small>
+
+                <div class="helper-text" id="cvFileName">
+                    No CV selected.
+                </div>
+
+            </div>
+
             <!-- PASSWORD -->
 
             <h5 class="section-heading">
@@ -1032,6 +1230,81 @@ function updateWordCounter() {
 bioInput.addEventListener("input", updateWordCounter);
 
 updateWordCounter();
+
+// CV upload validation
+const cvInput = document.getElementById("cv");
+const cvFileName = document.getElementById("cvFileName");
+
+cvInput.addEventListener("change", function () {
+
+    if (this.files.length === 0) {
+        cvFileName.textContent = "No CV selected.";
+        return;
+    }
+
+    const file = this.files[0];
+    const maxSize = 7 * 1024 * 1024;
+
+    if (!file.name.toLowerCase().endsWith(".pdf")) {
+
+        alert("Only PDF files are accepted.");
+
+        this.value = "";
+
+        cvFileName.textContent = "No CV selected.";
+
+        return;
+    }
+
+    if (file.size > maxSize) {
+
+        alert("Your CV must not exceed 7 MB.");
+
+        this.value = "";
+
+        cvFileName.textContent = "No CV selected.";
+
+        return;
+    }
+
+    cvFileName.textContent =
+        "Selected CV: " + file.name +
+        " (" + (file.size / (1024 * 1024)).toFixed(2) + " MB)";
+});
+
+// Prevent submission if biography exceeds 100 words
+document.querySelector("form").addEventListener("submit", function (event) {
+
+    const words = bioInput.value.trim()
+        ? bioInput.value.trim().split(/\s+/).length
+        : 0;
+
+    if (words > 100) {
+
+        event.preventDefault();
+
+        alert("Your biography must not exceed 100 words.");
+
+        return;
+    }
+
+    if (cvInput.files.length === 0) {
+
+        event.preventDefault();
+
+        alert("Please upload your CV in PDF format.");
+
+        return;
+    }
+
+    if (cvInput.files[0].size > 7 * 1024 * 1024) {
+
+        event.preventDefault();
+
+        alert("Your CV must not exceed 7 MB.");
+    }
+
+});
 
 </script>
 

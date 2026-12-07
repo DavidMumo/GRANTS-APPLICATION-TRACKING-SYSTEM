@@ -23,6 +23,6 @@ Thumbs.db
 
 # IDE settings
 .vscode/
-
+/cvs/
 # Local database configuration
 config.local.php

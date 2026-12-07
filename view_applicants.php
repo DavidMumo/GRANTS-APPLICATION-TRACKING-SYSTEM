@@ -3,33 +3,22 @@
 session_start();
 require_once("db_connect.php");
 
-// =============================================
-// AUTHENTICATION
-// =============================================
+mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+
+/* =================================================
+   1. AUTHENTICATION
+================================================= */
 
 if (!isset($_SESSION['user_id'])) {
     header("Location: login.php");
     exit();
 }
 
-$user_id = (int) $_SESSION['user_id'];
+$creator_id = (int) $_SESSION['user_id'];
 
-$message = "";
-$message_type = "";
-
-// =============================================
-// SECURITY: CSRF TOKEN
-// =============================================
-
-if (empty($_SESSION['csrf_token'])) {
-    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
-}
-
-$csrf_token = $_SESSION['csrf_token'];
-
-// =============================================
-// HELPER FUNCTION
-// =============================================
+/* =================================================
+   2. HELPER FUNCTIONS
+================================================= */
 
 function e(mixed $value): string
 {
@@ -40,292 +29,374 @@ function e(mixed $value): string
     );
 }
 
-// =============================================
-// GET COLLABORATION CALL ID
-// =============================================
+function validProfileUrl(?string $url): ?string
+{
+    $url = trim($url ?? '');
+
+    if ($url === '' || !filter_var($url, FILTER_VALIDATE_URL)) {
+        return null;
+    }
+
+    $scheme = strtolower((string)parse_url($url, PHP_URL_SCHEME));
+
+    if (!in_array($scheme, ['http', 'https'], true)) {
+        return null;
+    }
+
+    return $url;
+}
+
+function validCvPath(?string $path): ?string
+{
+    $path = trim($path ?? '');
+
+    if ($path === '') {
+        return null;
+    }
+
+    $normalPath = str_replace('\\', '/', $path);
+
+    if (!str_starts_with($normalPath, 'uploads/cvs/')) {
+        return null;
+    }
+
+    if (strtolower(pathinfo($normalPath, PATHINFO_EXTENSION)) !== 'pdf') {
+        return null;
+    }
+
+    $absolutePath = __DIR__ . DIRECTORY_SEPARATOR .
+        str_replace('/', DIRECTORY_SEPARATOR, $normalPath);
+
+    if (!is_file($absolutePath)) {
+        return null;
+    }
+
+    return $normalPath;
+}
+
+/* =================================================
+   3. CSRF TOKEN
+================================================= */
+
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+
+$csrf_token = $_SESSION['csrf_token'];
+
+/* =================================================
+   4. GET COLLABORATION CALL ID
+================================================= */
 
 $call_id = filter_input(INPUT_GET, 'call_id', FILTER_VALIDATE_INT);
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $posted_call_id = filter_input(
-        INPUT_POST,
-        'call_id',
-        FILTER_VALIDATE_INT
-    );
+if (!$call_id || $call_id <= 0) {
+    die("Invalid collaboration call ID.");
+}
 
-    if ($posted_call_id !== false && $posted_call_id !== null) {
-        $call_id = $posted_call_id;
+/* =================================================
+   5. VERIFY CALL OWNERSHIP
+================================================= */
+
+try {
+    $callStmt = $conn->prepare("
+        SELECT call_id, project_title, research_area, deadline
+        FROM collaboration_calls
+        WHERE call_id = ? AND created_by = ?
+        LIMIT 1
+    ");
+
+    $callStmt->bind_param("ii", $call_id, $creator_id);
+    $callStmt->execute();
+
+    $callResult = $callStmt->get_result();
+    $call = $callResult->fetch_assoc();
+
+    $callStmt->close();
+
+    if (!$call) {
+        http_response_code(403);
+        die("You are not authorised to view applicants for this collaboration call.");
     }
+
+} catch (Throwable $exception) {
+    error_log("Call verification error: " . $exception->getMessage());
+    die("Unable to load the collaboration call. Please try again.");
 }
 
-if (!$call_id || $call_id < 1) {
-    die("Invalid or missing collaboration call.");
-}
-
-// =============================================
-// VERIFY THAT THE LOGGED-IN USER CREATED
-// THIS COLLABORATION CALL
-// =============================================
-
-$call_stmt = mysqli_prepare(
-    $conn,
-    "SELECT project_title, research_area
-     FROM collaboration_calls
-     WHERE call_id = ?
-     AND created_by = ?
-     LIMIT 1"
-);
-
-if (!$call_stmt) {
-    die("Unable to verify collaboration call.");
-}
-
-mysqli_stmt_bind_param(
-    $call_stmt,
-    "ii",
-    $call_id,
-    $user_id
-);
-
-mysqli_stmt_execute($call_stmt);
-
-mysqli_stmt_bind_result(
-    $call_stmt,
-    $project_title,
-    $research_area
-);
-
-$call_exists = mysqli_stmt_fetch($call_stmt);
-
-mysqli_stmt_close($call_stmt);
-
-if (!$call_exists) {
-    http_response_code(403);
-    die("Access denied. You can only manage applicants for collaboration calls you created.");
-}
-
-// =============================================
-// PROCESS SHORTLIST / REJECT DECISION
-// =============================================
+/* =================================================
+   6. PROCESS SHORTLIST AND REJECT ACTIONS
+================================================= */
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
-    $submitted_token = $_POST['csrf_token'] ?? '';
+    $postedToken = $_POST['csrf_token'] ?? '';
+    $postedCallId = filter_input(INPUT_POST, 'call_id', FILTER_VALIDATE_INT);
+    $application_id = filter_input(INPUT_POST, 'application_id', FILTER_VALIDATE_INT);
+    $decision = trim($_POST['decision'] ?? '');
 
-    $application_id = filter_input(
-        INPUT_POST,
-        'application_id',
-        FILTER_VALIDATE_INT
-    );
-
-    $decision = $_POST['decision'] ?? '';
-
-    // Verify CSRF token
     if (
-        !is_string($submitted_token) ||
-        !hash_equals($csrf_token, $submitted_token)
+        !is_string($postedToken) ||
+        !hash_equals($csrf_token, $postedToken)
     ) {
-        $message = "Security verification failed. Please refresh the page and try again.";
-        $message_type = "danger";
+        $_SESSION['flash_message'] = "Security validation failed. Please try again.";
+        $_SESSION['flash_type'] = "danger";
 
-    } elseif (!$application_id || $application_id < 1) {
+    } elseif (!$postedCallId || $postedCallId !== (int)$call_id) {
+        $_SESSION['flash_message'] = "Invalid collaboration call.";
+        $_SESSION['flash_type'] = "danger";
 
-        $message = "Invalid application selected.";
-        $message_type = "danger";
+    } elseif (!$application_id || $application_id <= 0) {
+        $_SESSION['flash_message'] = "Invalid applicant application.";
+        $_SESSION['flash_type'] = "danger";
 
     } elseif (!in_array($decision, ['Shortlisted', 'Rejected'], true)) {
-
-        $message = "Invalid application decision.";
-        $message_type = "danger";
+        $_SESSION['flash_message'] = "Invalid applicant decision.";
+        $_SESSION['flash_type'] = "danger";
 
     } else {
 
-        // Confirm that this application belongs to this call
-        $check_stmt = mysqli_prepare(
-            $conn,
-            "SELECT application_id, status
-             FROM collaboration_applications
-             WHERE application_id = ?
-             AND call_id = ?
-             LIMIT 1"
-        );
+        $transactionStarted = false;
 
-        if (!$check_stmt) {
+        try {
 
-            $message = "Unable to verify the selected application.";
-            $message_type = "danger";
+            // Confirm that the application belongs to this call.
+            $applicantStmt = $conn->prepare("
+                SELECT applicant_id
+                FROM collaboration_applications
+                WHERE application_id = ? AND call_id = ?
+                LIMIT 1
+            ");
 
-        } else {
-
-            mysqli_stmt_bind_param(
-                $check_stmt,
+            $applicantStmt->bind_param(
                 "ii",
                 $application_id,
                 $call_id
             );
 
-            mysqli_stmt_execute($check_stmt);
+            $applicantStmt->execute();
 
-            mysqli_stmt_bind_result(
-                $check_stmt,
-                $verified_application_id,
-                $current_status
+            $application = $applicantStmt
+                ->get_result()
+                ->fetch_assoc();
+
+            $applicantStmt->close();
+
+            if (!$application) {
+                throw new Exception("The selected application was not found.");
+            }
+
+            $applicant_id = (int)$application['applicant_id'];
+
+            // Begin transaction so both tables remain consistent.
+            $conn->begin_transaction();
+            $transactionStarted = true;
+
+            // Update the application status.
+            $updateStmt = $conn->prepare("
+                UPDATE collaboration_applications
+                SET status = ?
+                WHERE application_id = ? AND call_id = ?
+            ");
+
+            $updateStmt->bind_param(
+                "sii",
+                $decision,
+                $application_id,
+                $call_id
             );
 
-            $application_exists = mysqli_stmt_fetch($check_stmt);
+            $updateStmt->execute();
+            $updateStmt->close();
 
-            mysqli_stmt_close($check_stmt);
+            if ($decision === 'Shortlisted') {
 
-            if (!$application_exists) {
+                // Check whether the applicant is already shortlisted.
+                $checkStmt = $conn->prepare("
+                    SELECT shortlist_id
+                    FROM shortlisted_members
+                    WHERE call_id = ? AND applicant_id = ?
+                    LIMIT 1
+                ");
 
-                $message = "The selected application does not belong to this collaboration call.";
-                $message_type = "danger";
+                $checkStmt->bind_param(
+                    "ii",
+                    $call_id,
+                    $applicant_id
+                );
 
-            } elseif (
-                in_array(
-                    strtolower(trim((string)$current_status)),
-                    ['shortlisted', 'rejected'],
-                    true
-                )
-            ) {
+                $checkStmt->execute();
 
-                $message = "This application has already been processed.";
-                $message_type = "warning";
+                $existing = $checkStmt
+                    ->get_result()
+                    ->fetch_assoc();
+
+                $checkStmt->close();
+
+                // Insert only if the shortlist record does not exist.
+                if (!$existing) {
+
+                    $insertStmt = $conn->prepare("
+                        INSERT INTO shortlisted_members
+                            (call_id, applicant_id, remarks)
+                        VALUES (?, ?, NULL)
+                    ");
+
+                    $insertStmt->bind_param(
+                        "ii",
+                        $call_id,
+                        $applicant_id
+                    );
+
+                    $insertStmt->execute();
+                    $insertStmt->close();
+                }
+
+                $message = "Applicant successfully shortlisted.";
 
             } else {
 
-                // Update application decision
-                $update_stmt = mysqli_prepare(
-                    $conn,
-                    "UPDATE collaboration_applications
-                     SET status = ?
-                     WHERE application_id = ?
-                     AND call_id = ?"
+                // Remove the applicant from the shortlist if present.
+                $deleteStmt = $conn->prepare("
+                    DELETE FROM shortlisted_members
+                    WHERE call_id = ? AND applicant_id = ?
+                ");
+
+                $deleteStmt->bind_param(
+                    "ii",
+                    $call_id,
+                    $applicant_id
                 );
 
-                if (!$update_stmt) {
+                $deleteStmt->execute();
+                $deleteStmt->close();
 
-                    $message = "Unable to prepare the application update.";
-                    $message_type = "danger";
+                $message = "Applicant successfully rejected.";
+            }
 
-                } else {
+            $conn->commit();
+            $transactionStarted = false;
 
-                    mysqli_stmt_bind_param(
-                        $update_stmt,
-                        "sii",
-                        $decision,
-                        $application_id,
-                        $call_id
-                    );
+            $_SESSION['flash_message'] = $message;
+            $_SESSION['flash_type'] = "success";
 
-                    if (mysqli_stmt_execute($update_stmt)) {
+        } catch (Throwable $exception) {
 
-                        if (mysqli_stmt_affected_rows($update_stmt) === 1) {
-
-                            $message = $decision === "Shortlisted"
-                                ? "Applicant successfully shortlisted."
-                                : "Application successfully rejected.";
-
-                            $message_type = "success";
-
-                        } else {
-
-                            $message = "No application status was changed.";
-                            $message_type = "warning";
-                        }
-
-                    } else {
-
-                        $message = "An error occurred while updating the application.";
-                        $message_type = "danger";
-                    }
-
-                    mysqli_stmt_close($update_stmt);
+            if ($transactionStarted) {
+                try {
+                    $conn->rollback();
+                } catch (Throwable $rollbackException) {
+                    error_log("Rollback error: " . $rollbackException->getMessage());
                 }
             }
+
+            error_log("Applicant decision error: " . $exception->getMessage());
+
+            $_SESSION['flash_message'] =
+                "The decision could not be saved. Please check your database structure and try again.";
+
+            $_SESSION['flash_type'] = "danger";
         }
     }
+
+    // Redirect to prevent duplicate form submissions.
+    header(
+        "Location: view_applicants.php?call_id=" . urlencode((string)$call_id)
+    );
+
+    exit();
 }
 
-// =============================================
-// FETCH APPLICANTS FOR THIS COLLABORATION CALL
-// =============================================
+/* =================================================
+   7. RETRIEVE FLASH MESSAGE
+================================================= */
+
+$flash_message = $_SESSION['flash_message'] ?? '';
+$flash_type = $_SESSION['flash_type'] ?? 'success';
+
+unset($_SESSION['flash_message'], $_SESSION['flash_type']);
+
+/* =================================================
+   8. FETCH APPLICANTS
+================================================= */
 
 $applicants = [];
 
-$applicant_stmt = mysqli_prepare(
-    $conn,
-    "SELECT
-        ca.application_id,
-        ca.applicant_id,
-        ca.motivation,
-        ca.status,
-        ca.application_date,
-        u.full_name,
-        u.email,
-        u.institution,
-        u.phone_number
-     FROM collaboration_applications ca
-     INNER JOIN users u
-        ON ca.applicant_id = u.user_id
-     WHERE ca.call_id = ?
-     ORDER BY ca.application_date DESC"
-);
+try {
 
-if (!$applicant_stmt) {
-    die("Unable to retrieve collaboration applicants.");
-}
+    $applicantListStmt = $conn->prepare("
+        SELECT
+            ca.application_id,
+            ca.call_id,
+            ca.applicant_id,
+            ca.status,
+            ca.application_date,
 
-mysqli_stmt_bind_param(
-    $applicant_stmt,
-    "i",
-    $call_id
-);
+            u.full_name,
+            u.email,
+            u.phone_number,
+            u.institution,
+            u.specialization,
+            u.highest_degree,
+            u.bio,
+            u.orcid_link,
+            u.linkedin_link,
+            u.cv_path,
 
-mysqli_stmt_execute($applicant_stmt);
+            COALESCE(
+                NULLIF(u.orcid_link, ''),
+                NULLIF(u.linkedin_link, '')
+            ) AS professional_profile_link
 
-$applicant_result = mysqli_stmt_get_result($applicant_stmt);
+        FROM collaboration_applications ca
 
-if ($applicant_result) {
-    while ($row = mysqli_fetch_assoc($applicant_result)) {
+        INNER JOIN users u
+            ON ca.applicant_id = u.user_id
+
+        WHERE ca.call_id = ?
+
+        ORDER BY ca.application_date DESC
+    ");
+
+    $applicantListStmt->bind_param("i", $call_id);
+    $applicantListStmt->execute();
+
+    $applicantResult = $applicantListStmt->get_result();
+
+    while ($row = $applicantResult->fetch_assoc()) {
         $applicants[] = $row;
     }
+
+    $applicantListStmt->close();
+
+} catch (Throwable $exception) {
+
+    error_log("Applicant retrieval error: " . $exception->getMessage());
+
+    die("Unable to retrieve applicants. Please check your database columns.");
 }
 
-mysqli_stmt_close($applicant_stmt);
+/* =================================================
+   9. APPLICANT STATISTICS
+================================================= */
 
-// =============================================
-// CALCULATE APPLICATION STATISTICS
-// =============================================
-
-$total_applicants = count($applicants);
-$pending_count = 0;
-$shortlisted_count = 0;
-$rejected_count = 0;
+$totalApplicants = count($applicants);
+$pendingApplicants = 0;
+$shortlistedApplicants = 0;
+$rejectedApplicants = 0;
 
 foreach ($applicants as $applicant) {
 
     $status = strtolower(trim($applicant['status'] ?? ''));
 
     if ($status === 'shortlisted') {
-        $shortlisted_count++;
-
+        $shortlistedApplicants++;
     } elseif ($status === 'rejected') {
-        $rejected_count++;
-
+        $rejectedApplicants++;
     } else {
-        $pending_count++;
+        $pendingApplicants++;
     }
 }
-
-// =============================================
-// GET RESEARCHER NAME
-// =============================================
-
-$fullname = $_SESSION['full_name']
-    ?? $_SESSION['fullname']
-    ?? 'Researcher';
-
 ?>
 
 <!DOCTYPE html>
@@ -334,21 +405,18 @@ $fullname = $_SESSION['full_name']
 <head>
 
     <meta charset="UTF-8">
-
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <title>Manage Applicants | GrantConnect</title>
+    <title>View Applicants | GrantConnect</title>
 
-    <!-- Bootstrap CSS -->
     <link
         href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
         rel="stylesheet"
     >
 
-    <!-- Bootstrap Icons -->
     <link
+        href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css"
         rel="stylesheet"
-        href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css"
     >
 
     <style>
@@ -359,255 +427,113 @@ $fullname = $_SESSION['full_name']
             color: #263445;
         }
 
-        .main-container {
-            max-width: 1250px;
-            margin: 35px auto;
-            padding: 0 20px;
-        }
-
-        /* PAGE HEADER */
-
         .page-header {
-            background: linear-gradient(120deg, #14213d, #1e497d, #2563eb);
+            background: linear-gradient(135deg, #123b68, #176b87);
             color: white;
-            border-radius: 15px;
             padding: 30px;
+            border-radius: 14px;
             margin-bottom: 25px;
-            box-shadow: 0 8px 25px rgba(20, 33, 61, 0.12);
         }
-
-        .page-header h2 {
-            font-weight: 750;
-            margin-bottom: 8px;
-        }
-
-        .page-header p {
-            color: #dbeafe;
-            margin-bottom: 0;
-        }
-
-        .call-info {
-            background: rgba(255,255,255,0.12);
-            padding: 15px;
-            border-radius: 10px;
-            margin-top: 20px;
-        }
-
-        /* STATISTICS */
 
         .stat-card {
             border: none;
-            border-radius: 13px;
-            background: white;
-            box-shadow: 0 4px 15px rgba(0,0,0,0.05);
-            transition: 0.25s ease;
-            height: 100%;
-        }
-
-        .stat-card:hover {
-            transform: translateY(-4px);
-        }
-
-        .stat-card .card-body {
+            border-radius: 12px;
             padding: 22px;
+            height: 100%;
+            box-shadow: 0 3px 12px rgba(0, 0, 0, 0.05);
         }
 
-        .stat-number {
-            font-size: 30px;
-            font-weight: 800;
-            margin-bottom: 3px;
+        .stat-card h3 {
+            font-size: 28px;
+            font-weight: bold;
+            margin-bottom: 5px;
         }
 
-        .stat-label {
-            color: #718096;
-            font-size: 13px;
-            font-weight: 600;
+        .stat-card p {
+            color: #667085;
+            margin-bottom: 0;
         }
 
-        .stat-icon {
-            font-size: 32px;
-        }
-
-        /* APPLICANTS TABLE */
-
-        .applicants-card {
+        .content-card {
             border: none;
-            border-radius: 13px;
-            overflow: hidden;
-            box-shadow: 0 5px 20px rgba(0,0,0,0.05);
+            border-radius: 12px;
+            box-shadow: 0 3px 12px rgba(0, 0, 0, 0.05);
         }
 
-        .applicants-card .card-header {
-            background: white;
-            padding: 20px;
-            border-bottom: 1px solid #e8edf4;
-        }
-
-        .applicants-card .card-header h5 {
-            color: #173f73;
-            font-weight: 750;
-            margin: 0;
-        }
-
-        .table thead th {
-            background: #f1f5f9;
-            color: #526174;
-            font-size: 12px;
-            font-weight: 750;
-            text-transform: uppercase;
-            padding: 15px;
+        .table th {
+            background: #f0f4f8;
+            color: #344054;
             white-space: nowrap;
         }
 
-        .table tbody td {
-            padding: 16px 15px;
+        .table td {
             vertical-align: middle;
-            font-size: 13px;
-        }
-
-        .table tbody tr:hover {
-            background: #f8fbff;
         }
 
         .applicant-name {
-            font-weight: 750;
-            color: #173f73;
+            font-weight: 600;
+            color: #123b68;
         }
-
-        .applicant-email {
-            font-size: 12px;
-            color: #718096;
-        }
-
-        /* STATUS BADGES */
 
         .status-badge {
-            display: inline-block;
-            padding: 7px 12px;
-            border-radius: 30px;
-            font-size: 11px;
-            font-weight: 750;
+            padding: 7px 11px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: 600;
         }
 
         .status-pending {
             background: #fff3cd;
-            color: #946200;
+            color: #856404;
         }
 
         .status-shortlisted {
-            background: #d1fae5;
-            color: #087443;
+            background: #d1e7dd;
+            color: #0f5132;
         }
 
         .status-rejected {
-            background: #fee2e2;
-            color: #b42318;
+            background: #f8d7da;
+            color: #842029;
         }
 
-        /* ACTION BUTTONS */
-
-        .btn-shortlist {
-            background: #16845b;
-            color: white;
-            border: none;
-            border-radius: 7px;
-            padding: 8px 12px;
-            font-size: 12px;
-            font-weight: 700;
+        .action-buttons {
+            display: flex;
+            gap: 6px;
+            flex-wrap: wrap;
         }
 
-        .btn-shortlist:hover {
-            background: #116b49;
-            color: white;
+        .profile-section {
+            background: #f8fafc;
+            padding: 15px;
+            border-radius: 9px;
+            margin-bottom: 15px;
         }
 
-        .btn-reject {
-            background: #dc3545;
-            color: white;
-            border: none;
-            border-radius: 7px;
-            padding: 8px 12px;
-            font-size: 12px;
-            font-weight: 700;
+        .profile-section h6 {
+            color: #123b68;
+            font-weight: bold;
+            margin-bottom: 10px;
         }
 
-        .btn-reject:hover {
-            background: #bb2635;
-            color: white;
+        .profile-section p {
+            margin-bottom: 7px;
+            overflow-wrap: anywhere;
         }
-
-        .decision-actions form {
-            display: inline-block;
-            margin: 2px;
-        }
-
-        /* MOTIVATION */
-
-        .motivation-text {
-            max-width: 220px;
-            white-space: normal;
-            line-height: 1.5;
-            color: #64748b;
-        }
-
-        /* EMPTY STATE */
 
         .empty-state {
             text-align: center;
-            padding: 55px 20px;
+            padding: 45px 15px;
+            color: #667085;
         }
 
-        .empty-state i {
-            font-size: 55px;
-            color: #9db5d1;
-        }
-
-        .empty-state h5 {
-            color: #173f73;
-            margin-top: 15px;
-            font-weight: 750;
-        }
-
-        /* SEARCH */
-
-        .search-box {
-            max-width: 300px;
-        }
-
-        /* RESPONSIVENESS */
-
-        @media(max-width: 768px) {
-
-            .main-container {
-                margin-top: 20px;
-                padding: 0 12px;
-            }
-
+        @media (max-width: 768px) {
             .page-header {
-                padding: 22px;
-            }
-
-            .page-header h2 {
-                font-size: 22px;
+                padding: 20px;
             }
 
             .table {
-                min-width: 950px;
-            }
-
-            .search-box {
-                max-width: 100%;
-                width: 100%;
-            }
-
-        }
-
-        @media(prefers-reduced-motion: reduce) {
-            *,
-            *::before,
-            *::after {
-                animation: none !important;
-                transition: none !important;
+                font-size: 13px;
             }
         }
 
@@ -617,15 +543,9 @@ $fullname = $_SESSION['full_name']
 
 <body>
 
-<!-- NAVIGATION -->
-<?php include("navbar.php"); ?>
+<div class="container-fluid px-3 px-md-4 py-4">
 
-
-<div class="main-container">
-
-    <!-- =====================================
-         PAGE HEADER
-    ====================================== -->
+    <!-- PAGE HEADER -->
 
     <div class="page-header">
 
@@ -633,64 +553,27 @@ $fullname = $_SESSION['full_name']
 
             <div>
 
-                <span class="badge bg-light text-primary mb-3">
-                    <i class="bi bi-people-fill me-1"></i>
-                    Research Collaboration Management
-                </span>
-
-                <h2>
-                    <i class="bi bi-person-lines-fill me-2"></i>
-                    Manage Applicants
+                <h2 class="fw-bold mb-2">
+                    <i class="bi bi-people-fill me-2"></i>
+                    Collaboration Applicants
                 </h2>
 
-                <p>
-                    Review applications and select suitable researchers
-                    for your collaboration project.
+                <h5 class="mb-1">
+                    <?= e($call['project_title']) ?>
+                </h5>
+
+                <p class="mb-0">
+                    Research Area: <?= e($call['research_area']) ?>
                 </p>
 
             </div>
 
-            <div class="text-end">
+            <div>
 
                 <a href="view_calls.php" class="btn btn-light">
-
                     <i class="bi bi-arrow-left me-1"></i>
                     Back to Collaboration Calls
-
                 </a>
-
-            </div>
-
-        </div>
-
-
-        <div class="call-info">
-
-            <div class="row g-3">
-
-                <div class="col-md-6">
-
-                    <small class="text-white-50">
-                        COLLABORATION PROJECT
-                    </small>
-
-                    <h5 class="fw-bold mt-1 mb-0">
-                        <?php echo e($project_title); ?>
-                    </h5>
-
-                </div>
-
-                <div class="col-md-6">
-
-                    <small class="text-white-50">
-                        RESEARCH AREA
-                    </small>
-
-                    <h5 class="fw-bold mt-1 mb-0">
-                        <?php echo e($research_area); ?>
-                    </h5>
-
-                </div>
 
             </div>
 
@@ -698,26 +581,13 @@ $fullname = $_SESSION['full_name']
 
     </div>
 
+    <!-- FLASH MESSAGE -->
 
-    <!-- =====================================
-         SUCCESS / ERROR MESSAGES
-    ====================================== -->
+    <?php if ($flash_message !== ''): ?>
 
-    <?php if ($message !== ""): ?>
+        <div class="alert alert-<?= e($flash_type) ?> alert-dismissible fade show">
 
-        <div class="alert alert-<?php echo e($message_type); ?> alert-dismissible fade show">
-
-            <?php if ($message_type === "success"): ?>
-
-                <i class="bi bi-check-circle-fill me-2"></i>
-
-            <?php else: ?>
-
-                <i class="bi bi-exclamation-circle-fill me-2"></i>
-
-            <?php endif; ?>
-
-            <?php echo e($message); ?>
+            <?= e($flash_message) ?>
 
             <button
                 type="button"
@@ -729,123 +599,65 @@ $fullname = $_SESSION['full_name']
 
     <?php endif; ?>
 
-
-    <!-- =====================================
-         APPLICATION STATISTICS
-    ====================================== -->
+    <!-- STATISTICS -->
 
     <div class="row g-3 mb-4">
 
-        <!-- TOTAL APPLICANTS -->
-
         <div class="col-md-3 col-sm-6">
 
             <div class="card stat-card">
 
-                <div class="card-body d-flex justify-content-between align-items-center">
+                <h3><?= $totalApplicants ?></h3>
 
-                    <div>
-
-                        <div class="stat-number text-primary">
-                            <?php echo $total_applicants; ?>
-                        </div>
-
-                        <div class="stat-label">
-                            Total Applicants
-                        </div>
-
-                    </div>
-
-                    <i class="bi bi-people-fill stat-icon text-primary"></i>
-
-                </div>
+                <p>
+                    <i class="bi bi-people me-1"></i>
+                    Total Applicants
+                </p>
 
             </div>
 
         </div>
 
-
-        <!-- PENDING -->
-
         <div class="col-md-3 col-sm-6">
 
             <div class="card stat-card">
 
-                <div class="card-body d-flex justify-content-between align-items-center">
+                <h3 class="text-warning"><?= $pendingApplicants ?></h3>
 
-                    <div>
-
-                        <div class="stat-number text-warning">
-                            <?php echo $pending_count; ?>
-                        </div>
-
-                        <div class="stat-label">
-                            Pending Applications
-                        </div>
-
-                    </div>
-
-                    <i class="bi bi-hourglass-split stat-icon text-warning"></i>
-
-                </div>
+                <p>
+                    <i class="bi bi-hourglass-split me-1"></i>
+                    Pending Review
+                </p>
 
             </div>
 
         </div>
 
-
-        <!-- SHORTLISTED -->
-
         <div class="col-md-3 col-sm-6">
 
             <div class="card stat-card">
 
-                <div class="card-body d-flex justify-content-between align-items-center">
+                <h3 class="text-success"><?= $shortlistedApplicants ?></h3>
 
-                    <div>
-
-                        <div class="stat-number text-success">
-                            <?php echo $shortlisted_count; ?>
-                        </div>
-
-                        <div class="stat-label">
-                            Shortlisted Members
-                        </div>
-
-                    </div>
-
-                    <i class="bi bi-check-circle-fill stat-icon text-success"></i>
-
-                </div>
+                <p>
+                    <i class="bi bi-check-circle me-1"></i>
+                    Shortlisted
+                </p>
 
             </div>
 
         </div>
 
-
-        <!-- REJECTED -->
-
         <div class="col-md-3 col-sm-6">
 
             <div class="card stat-card">
 
-                <div class="card-body d-flex justify-content-between align-items-center">
+                <h3 class="text-danger"><?= $rejectedApplicants ?></h3>
 
-                    <div>
-
-                        <div class="stat-number text-danger">
-                            <?php echo $rejected_count; ?>
-                        </div>
-
-                        <div class="stat-label">
-                            Rejected Applications
-                        </div>
-
-                    </div>
-
-                    <i class="bi bi-x-circle-fill stat-icon text-danger"></i>
-
-                </div>
+                <p>
+                    <i class="bi bi-x-circle me-1"></i>
+                    Rejected
+                </p>
 
             </div>
 
@@ -853,368 +665,260 @@ $fullname = $_SESSION['full_name']
 
     </div>
 
+    <!-- APPLICANTS TABLE -->
 
-    <!-- =====================================
-         APPLICANTS TABLE
-    ====================================== -->
+    <div class="card content-card">
 
-    <div class="card applicants-card">
-
-        <div class="card-header">
+        <div class="card-header bg-white py-3">
 
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
 
-                <div>
+                <h5 class="mb-0 fw-bold">
+                    <i class="bi bi-person-lines-fill me-2"></i>
+                    Applicant Applications
+                </h5>
 
-                    <h5>
-                        <i class="bi bi-person-check-fill me-2"></i>
-                        Collaboration Applicants
-                    </h5>
-
-                    <small class="text-muted">
-                        Review applicant details and make your decisions.
-                    </small>
-
-                </div>
-
-
-                <div class="search-box">
-
-                    <input
-                        type="text"
-                        id="applicantSearch"
-                        class="form-control"
-                        placeholder="Search applicants..."
-                    >
-
-                </div>
+                <input
+                    type="search"
+                    id="applicantSearch"
+                    class="form-control"
+                    style="max-width: 300px;"
+                    placeholder="Search applicants..."
+                >
 
             </div>
 
         </div>
 
+        <div class="card-body">
 
-        <div class="card-body p-0">
+            <?php if (empty($applicants)): ?>
 
-            <?php if ($total_applicants > 0): ?>
+                <div class="empty-state">
+
+                    <i class="bi bi-people display-4"></i>
+
+                    <h5 class="mt-3">No Applicants Yet</h5>
+
+                    <p>
+                        No researchers have applied to this collaboration call.
+                    </p>
+
+                </div>
+
+            <?php else: ?>
 
                 <div class="table-responsive">
 
-                    <table class="table table-hover mb-0" id="applicantsTable">
+                    <table
+                        class="table table-hover align-middle"
+                        id="applicantsTable"
+                    >
 
                         <thead>
 
                             <tr>
-
                                 <th>#</th>
-
                                 <th>Applicant</th>
-
                                 <th>Institution</th>
-
-                                <th>Phone</th>
-
-                                <th>Motivation</th>
-
-                                <th>Date Applied</th>
-
+                                <th>Specialization</th>
+                                <th>Degree</th>
+                                <th>Application Date</th>
                                 <th>Status</th>
-
                                 <th>Actions</th>
-
                             </tr>
 
                         </thead>
 
-
                         <tbody>
 
+                        <?php foreach ($applicants as $index => $applicant): ?>
+
                             <?php
-                            $counter = 1;
 
-                            foreach ($applicants as $applicant):
+                                $status = $applicant['status'] ?? 'Pending';
+                                $statusClass = 'status-pending';
 
-                                $application_id = (int)$applicant['application_id'];
-
-                                $status = trim($applicant['status'] ?? 'Pending');
-
-                                $status_key = strtolower($status);
-
-                                if ($status_key === 'shortlisted') {
-                                    $badge_class = 'status-shortlisted';
-                                    $status_label = 'Shortlisted';
-
-                                } elseif ($status_key === 'rejected') {
-                                    $badge_class = 'status-rejected';
-                                    $status_label = 'Rejected';
-
-                                } else {
-                                    $badge_class = 'status-pending';
-                                    $status_label = 'Pending';
+                                if (strcasecmp($status, 'Shortlisted') === 0) {
+                                    $statusClass = 'status-shortlisted';
+                                } elseif (strcasecmp($status, 'Rejected') === 0) {
+                                    $statusClass = 'status-rejected';
                                 }
+
+                                $profileUrl = validProfileUrl(
+                                    $applicant['professional_profile_link'] ?? null
+                                );
+
+                                $cvPath = validCvPath(
+                                    $applicant['cv_path'] ?? null
+                                );
 
                             ?>
 
-                                <tr>
+                            <tr>
 
-                                    <!-- NUMBER -->
+                                <td><?= $index + 1 ?></td>
 
-                                    <td>
-                                        <?php echo $counter++; ?>
-                                    </td>
+                                <td>
 
+                                    <div class="applicant-name">
+                                        <?= e($applicant['full_name']) ?>
+                                    </div>
 
-                                    <!-- APPLICANT -->
+                                    <small class="text-muted">
+                                        <?= e($applicant['email']) ?>
+                                    </small>
 
-                                    <td>
+                                </td>
 
-                                        <div class="applicant-name">
-                                            <?php echo e($applicant['full_name']); ?>
-                                        </div>
+                                <td><?= e($applicant['institution']) ?></td>
 
-                                        <div class="applicant-email">
-                                            <?php echo e($applicant['email']); ?>
-                                        </div>
+                                <td><?= e($applicant['specialization']) ?></td>
 
-                                    </td>
+                                <td><?= e($applicant['highest_degree']) ?></td>
 
+                                <td><?= e($applicant['application_date']) ?></td>
 
-                                    <!-- INSTITUTION -->
+                                <td>
 
-                                    <td>
-                                        <?php echo e($applicant['institution']); ?>
-                                    </td>
+                                    <span class="status-badge <?= e($statusClass) ?>">
+                                        <?= e($status) ?>
+                                    </span>
 
+                                </td>
 
-                                    <!-- PHONE -->
+                                <td>
 
-                                    <td>
-                                        <?php echo e($applicant['phone_number']); ?>
-                                    </td>
+                                    <div class="action-buttons">
 
+                                        <!-- PROFILE BUTTON -->
 
-                                    <!-- MOTIVATION -->
+                                        <button
+                                            type="button"
+                                            class="btn btn-sm btn-outline-primary"
+                                            data-bs-toggle="modal"
+                                            data-bs-target="#profileModal"
+                                            data-name="<?= e($applicant['full_name']) ?>"
+                                            data-email="<?= e($applicant['email']) ?>"
+                                            data-phone="<?= e($applicant['phone_number']) ?>"
+                                            data-institution="<?= e($applicant['institution']) ?>"
+                                            data-specialization="<?= e($applicant['specialization']) ?>"
+                                            data-degree="<?= e($applicant['highest_degree']) ?>"
+                                            data-bio="<?= e($applicant['bio']) ?>"
+                                            data-profile="<?= e($profileUrl ?? '') ?>"
+                                            data-cv="<?= e($cvPath ?? '') ?>"
+                                        >
 
-                                    <td>
+                                            <i class="bi bi-eye"></i>
+                                            Profile
 
-                                        <div class="motivation-text">
+                                        </button>
 
-                                            <?php
-                                            $motivation = $applicant['motivation'] ?? '';
+                                        <!-- SHORTLIST BUTTON -->
 
-                                            if ($motivation !== '') {
-                                                echo e($motivation);
-                                            } else {
-                                                echo '<span class="text-muted">No motivation provided</span>';
-                                            }
-                                            ?>
+                                        <?php if (strcasecmp($status, 'Shortlisted') !== 0): ?>
 
-                                        </div>
+                                            <form
+                                                method="POST"
+                                                onsubmit="return confirm('Are you sure you want to shortlist this applicant?');"
+                                            >
 
-                                    </td>
-
-
-                                    <!-- DATE -->
-
-                                    <td>
-
-                                        <?php
-
-                                        if (!empty($applicant['application_date'])) {
-
-                                            echo e(
-                                                date(
-                                                    'd M Y',
-                                                    strtotime($applicant['application_date'])
-                                                )
-                                            );
-
-                                        } else {
-
-                                            echo "Not available";
-
-                                        }
-
-                                        ?>
-
-                                    </td>
-
-
-                                    <!-- STATUS -->
-
-                                    <td>
-
-                                        <span class="status-badge <?php echo e($badge_class); ?>">
-
-                                            <?php echo e($status_label); ?>
-
-                                        </span>
-
-                                    </td>
-
-
-                                    <!-- ACTIONS -->
-
-                                    <td>
-
-                                        <div class="decision-actions">
-
-                                            <?php if (
-                                                $status_key !== 'shortlisted' &&
-                                                $status_key !== 'rejected'
-                                            ): ?>
-
-                                                <!-- SHORTLIST FORM -->
-
-                                                <form
-                                                    method="POST"
-                                                    action="view_applicants.php?call_id=<?php echo $call_id; ?>"
-                                                    onsubmit="return confirm('Are you sure you want to shortlist this applicant?');"
+                                                <input
+                                                    type="hidden"
+                                                    name="csrf_token"
+                                                    value="<?= e($csrf_token) ?>"
                                                 >
 
-                                                    <input
-                                                        type="hidden"
-                                                        name="csrf_token"
-                                                        value="<?php echo e($csrf_token); ?>"
-                                                    >
-
-                                                    <input
-                                                        type="hidden"
-                                                        name="call_id"
-                                                        value="<?php echo $call_id; ?>"
-                                                    >
-
-                                                    <input
-                                                        type="hidden"
-                                                        name="application_id"
-                                                        value="<?php echo $application_id; ?>"
-                                                    >
-
-                                                    <input
-                                                        type="hidden"
-                                                        name="decision"
-                                                        value="Shortlisted"
-                                                    >
-
-                                                    <button
-                                                        type="submit"
-                                                        class="btn-shortlist"
-                                                    >
-
-                                                        <i class="bi bi-check-circle me-1"></i>
-                                                        Shortlist
-
-                                                    </button>
-
-                                                </form>
-
-
-                                                <!-- REJECT FORM -->
-
-                                                <form
-                                                    method="POST"
-                                                    action="view_applicants.php?call_id=<?php echo $call_id; ?>"
-                                                    onsubmit="return confirm('Are you sure you want to reject this application?');"
+                                                <input
+                                                    type="hidden"
+                                                    name="call_id"
+                                                    value="<?= (int)$call_id ?>"
                                                 >
 
-                                                    <input
-                                                        type="hidden"
-                                                        name="csrf_token"
-                                                        value="<?php echo e($csrf_token); ?>"
-                                                    >
+                                                <input
+                                                    type="hidden"
+                                                    name="application_id"
+                                                    value="<?= (int)$applicant['application_id'] ?>"
+                                                >
 
-                                                    <input
-                                                        type="hidden"
-                                                        name="call_id"
-                                                        value="<?php echo $call_id; ?>"
-                                                    >
+                                                <input
+                                                    type="hidden"
+                                                    name="decision"
+                                                    value="Shortlisted"
+                                                >
 
-                                                    <input
-                                                        type="hidden"
-                                                        name="application_id"
-                                                        value="<?php echo $application_id; ?>"
-                                                    >
+                                                <button
+                                                    type="submit"
+                                                    class="btn btn-sm btn-success"
+                                                >
 
-                                                    <input
-                                                        type="hidden"
-                                                        name="decision"
-                                                        value="Rejected"
-                                                    >
+                                                    <i class="bi bi-check-circle"></i>
+                                                    Shortlist
 
-                                                    <button
-                                                        type="submit"
-                                                        class="btn-reject"
-                                                    >
+                                                </button>
 
-                                                        <i class="bi bi-x-circle me-1"></i>
-                                                        Reject
+                                            </form>
 
-                                                    </button>
+                                        <?php endif; ?>
 
-                                                </form>
+                                        <!-- REJECT BUTTON -->
 
+                                        <?php if (strcasecmp($status, 'Rejected') !== 0): ?>
 
-                                            <?php elseif ($status_key === 'shortlisted'): ?>
+                                            <form
+                                                method="POST"
+                                                onsubmit="return confirm('Are you sure you want to reject this applicant?');"
+                                            >
 
-                                                <span class="badge bg-success p-2">
+                                                <input
+                                                    type="hidden"
+                                                    name="csrf_token"
+                                                    value="<?= e($csrf_token) ?>"
+                                                >
 
-                                                    <i class="bi bi-check-circle-fill me-1"></i>
-                                                    Shortlisted
+                                                <input
+                                                    type="hidden"
+                                                    name="call_id"
+                                                    value="<?= (int)$call_id ?>"
+                                                >
 
-                                                </span>
+                                                <input
+                                                    type="hidden"
+                                                    name="application_id"
+                                                    value="<?= (int)$applicant['application_id'] ?>"
+                                                >
 
+                                                <input
+                                                    type="hidden"
+                                                    name="decision"
+                                                    value="Rejected"
+                                                >
 
-                                            <?php elseif ($status_key === 'rejected'): ?>
+                                                <button
+                                                    type="submit"
+                                                    class="btn btn-sm btn-danger"
+                                                >
 
-                                                <span class="badge bg-danger p-2">
+                                                    <i class="bi bi-x-circle"></i>
+                                                    Reject
 
-                                                    <i class="bi bi-x-circle-fill me-1"></i>
-                                                    Rejected
+                                                </button>
 
-                                                </span>
+                                            </form>
 
-                                            <?php endif; ?>
+                                        <?php endif; ?>
 
-                                        </div>
+                                    </div>
 
-                                    </td>
+                                </td>
 
-                                </tr>
+                            </tr>
 
-                            <?php endforeach; ?>
+                        <?php endforeach; ?>
 
                         </tbody>
 
                     </table>
-
-                </div>
-
-
-            <?php else: ?>
-
-                <!-- EMPTY STATE -->
-
-                <div class="empty-state">
-
-                    <i class="bi bi-people"></i>
-
-                    <h5>No Applicants Yet</h5>
-
-                    <p class="text-muted">
-
-                        No researchers have applied to this collaboration call.
-
-                        Once researchers submit applications, their details
-                        will appear here.
-
-                    </p>
-
-                    <a href="view_calls.php" class="btn btn-primary mt-2">
-
-                        <i class="bi bi-arrow-left me-1"></i>
-                        Back to Collaboration Calls
-
-                    </a>
 
                 </div>
 
@@ -1224,54 +928,222 @@ $fullname = $_SESSION['full_name']
 
     </div>
 
+</div>
 
+<!-- APPLICANT PROFILE MODAL -->
 
-    <!-- FOOTER -->
+<div
+    class="modal fade"
+    id="profileModal"
+    tabindex="-1"
+    aria-labelledby="profileModalLabel"
+    aria-hidden="true"
+>
 
-    <footer class="text-center text-muted small mt-4 mb-4">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
 
-        &copy; <?php echo date("Y"); ?> GrantConnect.
-        All Rights Reserved.
+        <div class="modal-content">
 
-    </footer>
+            <div
+                class="modal-header text-white"
+                style="background:#123b68;"
+            >
+
+                <h5 class="modal-title" id="profileModalLabel">
+
+                    <i class="bi bi-person-circle me-2"></i>
+                    Applicant Profile
+
+                </h5>
+
+                <button
+                    type="button"
+                    class="btn-close btn-close-white"
+                    data-bs-dismiss="modal"
+                ></button>
+
+            </div>
+
+            <div class="modal-body">
+
+                <div class="profile-section">
+
+                    <h6>
+                        <i class="bi bi-person me-2"></i>
+                        Personal Information
+                    </h6>
+
+                    <p>
+                        <strong>Full Name:</strong>
+                        <span id="modalName"></span>
+                    </p>
+
+                    <p>
+                        <strong>Email:</strong>
+                        <span id="modalEmail"></span>
+                    </p>
+
+                    <p>
+                        <strong>Phone:</strong>
+                        <span id="modalPhone"></span>
+                    </p>
+
+                    <p>
+                        <strong>Institution:</strong>
+                        <span id="modalInstitution"></span>
+                    </p>
+
+                </div>
+
+                <div class="profile-section">
+
+                    <h6>
+                        <i class="bi bi-mortarboard me-2"></i>
+                        Academic and Professional Information
+                    </h6>
+
+                    <p>
+                        <strong>Specialization:</strong>
+                        <span id="modalSpecialization"></span>
+                    </p>
+
+                    <p>
+                        <strong>Highest Degree:</strong>
+                        <span id="modalDegree"></span>
+                    </p>
+
+                    <p>
+                        <strong>Professional Profile:</strong>
+                        <span id="modalProfile"></span>
+                    </p>
+
+                    <p>
+                        <strong>Curriculum Vitae:</strong>
+                        <span id="modalCv"></span>
+                    </p>
+
+                </div>
+
+                <div class="profile-section">
+
+                    <h6>
+                        <i class="bi bi-file-text me-2"></i>
+                        Researcher Biography
+                    </h6>
+
+                    <p id="modalBio"></p>
+
+                </div>
+
+            </div>
+
+            <div class="modal-footer">
+
+                <button
+                    type="button"
+                    class="btn btn-secondary"
+                    data-bs-dismiss="modal"
+                >
+                    Close
+                </button>
+
+            </div>
+
+        </div>
+
+    </div>
 
 </div>
 
-
-<!-- BOOTSTRAP JAVASCRIPT -->
-
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-
-
-<!-- APPLICANT SEARCH -->
 
 <script>
 
-document.addEventListener("DOMContentLoaded", function () {
+/* =================================================
+   10. APPLICANT SEARCH
+================================================= */
 
-    const searchInput = document.getElementById("applicantSearch");
+document.getElementById('applicantSearch')?.addEventListener('input', function () {
 
-    const table = document.getElementById("applicantsTable");
+    const searchValue = this.value.toLowerCase();
 
-    if (searchInput && table) {
+    document.querySelectorAll('#applicantsTable tbody tr').forEach(function (row) {
 
-        searchInput.addEventListener("keyup", function () {
+        const rowText = row.innerText.toLowerCase();
 
-            const searchValue = this.value.toLowerCase();
+        row.style.display = rowText.includes(searchValue) ? '' : 'none';
 
-            const rows = table.querySelectorAll("tbody tr");
+    });
 
-            rows.forEach(function (row) {
+});
 
-                const rowText = row.textContent.toLowerCase();
 
-                row.style.display = rowText.includes(searchValue)
-                    ? ""
-                    : "none";
+/* =================================================
+   11. APPLICANT PROFILE MODAL
+================================================= */
 
-            });
+const profileModal = document.getElementById('profileModal');
 
-        });
+profileModal?.addEventListener('show.bs.modal', function (event) {
+
+    const button = event.relatedTarget;
+
+    const fields = {
+        modalName: button.dataset.name,
+        modalEmail: button.dataset.email,
+        modalPhone: button.dataset.phone,
+        modalInstitution: button.dataset.institution,
+        modalSpecialization: button.dataset.specialization,
+        modalDegree: button.dataset.degree,
+        modalBio: button.dataset.bio
+    };
+
+    Object.entries(fields).forEach(function ([id, value]) {
+
+        document.getElementById(id).textContent =
+            value || 'Not provided';
+
+    });
+
+    // Professional profile link.
+    const profileContainer = document.getElementById('modalProfile');
+    profileContainer.textContent = '';
+
+    if (button.dataset.profile) {
+
+        const profileLink = document.createElement('a');
+
+        profileLink.href = button.dataset.profile;
+        profileLink.target = '_blank';
+        profileLink.rel = 'noopener noreferrer';
+        profileLink.textContent = 'View Professional Profile';
+
+        profileContainer.appendChild(profileLink);
+
+    } else {
+
+        profileContainer.textContent = 'Not provided';
+
+    }
+
+    // CV link.
+    const cvContainer = document.getElementById('modalCv');
+    cvContainer.textContent = '';
+
+    if (button.dataset.cv) {
+
+        const cvLink = document.createElement('a');
+
+        cvLink.href = button.dataset.cv;
+        cvLink.target = '_blank';
+        cvLink.rel = 'noopener noreferrer';
+        cvLink.textContent = 'View / Download CV (PDF)';
+
+        cvContainer.appendChild(cvLink);
+
+    } else {
+
+        cvContainer.textContent = 'CV not available';
 
     }
 
