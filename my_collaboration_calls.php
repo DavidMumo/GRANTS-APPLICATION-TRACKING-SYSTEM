@@ -489,6 +489,18 @@ foreach ($calls as $call) {
                         View Shortlisted Members
                     </a>
 
+                    <a href="find_researchers.php?call_id=<?php echo (int)$call['call_id']; ?>"
+   class="btn btn-primary btn-sm">
+    <i class="bi bi-person-plus-fill"></i>
+    Find Potential Collaborators
+</a>
+
+<a href="manage_invitations.php?call_id=<?= (int)$call['call_id'] ?>"
+   class="btn btn-outline-primary btn-sm">
+    <i class="bi bi-envelope-paper"></i>
+    Manage Invitations
+</a>
+
                 </div>
 
             </div>

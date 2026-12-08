@@ -89,17 +89,28 @@ $my_total_calls = getCount(
      WHERE created_by = $user_id"
 );
 
+// Total collaboration applications
 $total_collaborations = getCount(
     $conn,
     "SELECT COUNT(*) AS total
      FROM collaboration_applications"
 );
 
+// Total shortlisted members
 $total_shortlisted = getCount(
     $conn,
     "SELECT COUNT(*) AS total
      FROM collaboration_applications
      WHERE status = 'Shortlisted'"
+);
+
+// Pending collaboration invitations received by the logged-in user
+$pending_invitations = getCount(
+    $conn,
+    "SELECT COUNT(*) AS total
+     FROM collaboration_invitations
+     WHERE invitee_id = $user_id
+       AND status = 'Pending'"
 );
 
 // Get initials for profile avatar
@@ -674,10 +685,22 @@ if ($initials === '') {
                 Collaboration Calls
             </a>
 
-            <!-- NEW: MY COLLABORATION CALLS -->
+            <!-- MY COLLABORATION CALLS -->
             <a href="my_collaboration_calls.php">
                 <i class="bi bi-folder-check"></i>
                 My Collaboration Calls
+            </a>
+
+            <!-- MY COLLABORATION INVITATIONS -->
+            <a href="my_invitations.php">
+                <i class="bi bi-envelope-paper"></i>
+                My Invitations
+
+                <?php if ($pending_invitations > 0): ?>
+                    <span class="badge bg-danger ms-auto">
+                        <?php echo $pending_invitations; ?>
+                    </span>
+                <?php endif; ?>
             </a>
 
         </nav>
@@ -734,6 +757,15 @@ if ($initials === '') {
                        class="hero-btn secondary-btn">
                         <i class="bi bi-folder-check"></i>
                         My Calls
+                    </a>
+
+                    <a href="my_invitations.php"
+                       class="hero-btn secondary-btn">
+                        <i class="bi bi-envelope-paper"></i>
+                        My Invitations
+                        <?php if ($pending_invitations > 0): ?>
+                            (<?php echo $pending_invitations; ?>)
+                        <?php endif; ?>
                     </a>
 
                 </div>
@@ -848,7 +880,7 @@ if ($initials === '') {
                 </div>
             </div>
 
-            <!-- NEW: MY COLLABORATION CALLS -->
+            <!-- MY COLLABORATION CALLS -->
             <div class="col-md-6 col-xl-4 mb-4">
                 <div class="card stat-card shadow-sm border-start border-primary border-5">
                     <div class="card-body">
@@ -908,10 +940,38 @@ if ($initials === '') {
                 </div>
             </div>
 
+            <!-- MY COLLABORATION INVITATIONS -->
+            <div class="col-md-6 col-xl-4 mb-4">
+                <div class="card stat-card shadow-sm border-start border-warning border-5">
+                    <div class="card-body">
+
+                        <div class="d-flex justify-content-between align-items-center">
+
+                            <div>
+                                <h6 class="text-muted">Pending Invitations</h6>
+
+                                <h2 class="fw-bold text-warning">
+                                    <?php echo $pending_invitations; ?>
+                                </h2>
+                            </div>
+
+                            <i class="bi bi-envelope-paper-fill stat-icon text-warning"></i>
+
+                        </div>
+
+                        <a href="my_invitations.php"
+                           class="small text-decoration-none">
+                            View my invitations
+                            <i class="bi bi-arrow-right"></i>
+                        </a>
+
+                    </div>
+                </div>
+            </div>
+
         </div>
 
 
-        
         <!-- ABOUT THE SYSTEM -->
         <div class="card shadow-sm border-0 mb-4">
 
