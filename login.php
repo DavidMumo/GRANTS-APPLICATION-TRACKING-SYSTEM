@@ -1,6 +1,13 @@
 
 <?php
 session_start();
+
+// Prevent browser caching of the login page
+header("Cache-Control: no-store, no-cache, must-revalidate, max-age=0");
+header("Cache-Control: post-check=0, pre-check=0", false);
+header("Pragma: no-cache");
+header("Expires: 0");
+
 require_once "db_connect.php";
 
 $message = "";
@@ -18,18 +25,22 @@ function e(mixed $value): string
 
 // Redirect users who are already logged in
 if (isset($_SESSION['user_id']) && isset($_SESSION['role'])) {
+
     if ($_SESSION['role'] === 'Administrator') {
         header("Location: admin_dashboard.php");
         exit();
+
     } elseif ($_SESSION['role'] === 'Researcher') {
         header("Location: dashboard.php");
         exit();
     }
 }
 
-// Preserve remembered email during the current session
-$remembered_email = $_SESSION['remembered_email'] ?? '';
+// Default login fields are empty
+$email = "";
+$selected_role = "";
 
+// Process login form
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
     $email = trim($_POST['email'] ?? '');
@@ -37,20 +48,27 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
     $role = trim($_POST['role'] ?? '');
     $remember = isset($_POST['remember']);
 
+    $selected_role = $role;
+
+    // Validate required fields
     if (empty($email) || empty($password) || empty($role)) {
+
         $message = "Please fill in all the required fields.";
         $message_type = "danger";
 
     } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+
         $message = "Please enter a valid email address.";
         $message_type = "danger";
 
     } elseif (!in_array($role, ['Researcher', 'Administrator'], true)) {
+
         $message = "Please select a valid account type.";
         $message_type = "danger";
 
     } else {
 
+        // Find user using email and selected role
         $sql = "SELECT user_id, full_name, email, password, role
                 FROM users
                 WHERE email = ? AND role = ?
@@ -59,78 +77,105 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         $stmt = $conn->prepare($sql);
 
         if (!$stmt) {
+
             $message = "A system error occurred. Please try again.";
             $message_type = "danger";
 
         } else {
+
             $stmt->bind_param("ss", $email, $role);
-            $stmt->execute();
 
-            $result = $stmt->get_result();
+            if ($stmt->execute()) {
 
-            if ($result && $result->num_rows === 1) {
+                $result = $stmt->get_result();
 
-                $user = $result->fetch_assoc();
+                if ($result && $result->num_rows === 1) {
 
-                if (password_verify($password, $user['password'])) {
+                    $user = $result->fetch_assoc();
 
-                    session_regenerate_id(true);
+                    // Verify password
+                    if (password_verify($password, $user['password'])) {
 
-                    $_SESSION['user_id'] = $user['user_id'];
-                    $_SESSION['full_name'] = $user['full_name'];
-                    $_SESSION['fullname'] = $user['full_name'];
-                    $_SESSION['email'] = $user['email'];
-                    $_SESSION['role'] = $user['role'];
+                        // Regenerate session ID after successful login
+                        session_regenerate_id(true);
 
-                    if ($remember) {
-                        $_SESSION['remembered_email'] = $email;
+                        // Store authenticated user details
+                        $_SESSION['user_id'] = $user['user_id'];
+                        $_SESSION['full_name'] = $user['full_name'];
+                        $_SESSION['fullname'] = $user['full_name'];
+                        $_SESSION['email'] = $user['email'];
+                        $_SESSION['role'] = $user['role'];
+
+                        // Remember email only for the current session
+                        if ($remember) {
+                            $_SESSION['remembered_email'] = $email;
+                        } else {
+                            unset($_SESSION['remembered_email']);
+                        }
+
+                        $stmt->close();
+
+                        // Redirect according to user role
+                        if ($user['role'] === 'Administrator') {
+
+                            header("Location: admin_dashboard.php");
+                            exit();
+
+                        } elseif ($user['role'] === 'Researcher') {
+
+                            header("Location: dashboard.php");
+                            exit();
+                        }
+
                     } else {
-                        unset($_SESSION['remembered_email']);
+
+                        $message = "Incorrect email or password.";
+                        $message_type = "danger";
                     }
-
-                    $stmt->close();
-
-                    if ($user['role'] === 'Administrator') {
-                        header("Location: admin_dashboard.php");
-                        exit();
-                    }
-
-                    header("Location: dashboard.php");
-                    exit();
 
                 } else {
+
                     $message = "Incorrect email or password.";
                     $message_type = "danger";
                 }
 
             } else {
-                $message = "Incorrect email or password.";
+
+                $message = "Unable to process your login. Please try again.";
                 $message_type = "danger";
             }
 
             $stmt->close();
         }
     }
-
-    $remembered_email = $email;
 }
 ?>
 
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
+
     <meta charset="UTF-8">
+
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
     <title>Login | GrantConnect</title>
 
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
-          rel="stylesheet">
+    <!-- Bootstrap CSS -->
+    <link
+        href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+        rel="stylesheet"
+    >
 
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css"
-          rel="stylesheet">
+    <!-- Bootstrap Icons -->
+    <link
+        href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css"
+        rel="stylesheet"
+    >
 
     <style>
+
         * {
             box-sizing: border-box;
         }
@@ -240,6 +285,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         }
 
         @media (max-width: 700px) {
+
             .login-wrapper {
                 grid-template-columns: 1fr;
                 max-width: 450px;
@@ -262,13 +308,16 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 padding: 30px 25px;
             }
         }
+
     </style>
+
 </head>
 
 <body>
 
 <div class="login-wrapper">
 
+    <!-- Welcome Section -->
     <div class="welcome-panel">
 
         <div class="welcome-icon">
@@ -290,6 +339,8 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
     </div>
 
+
+    <!-- Login Section -->
     <div class="login-panel">
 
         <h2>Sign in</h2>
@@ -298,41 +349,65 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             Enter your account details to continue.
         </p>
 
+
+        <!-- Display login messages -->
         <?php if (!empty($message)): ?>
 
-            <div class="alert alert-<?php echo e($message_type); ?> alert-dismissible fade show"
-                 role="alert">
+            <div
+                class="alert alert-<?php echo e($message_type); ?> alert-dismissible fade show"
+                role="alert"
+            >
 
                 <?php echo e($message); ?>
 
-                <button type="button"
-                        class="btn-close"
-                        data-bs-dismiss="alert"
-                        aria-label="Close"></button>
+                <button
+                    type="button"
+                    class="btn-close"
+                    data-bs-dismiss="alert"
+                    aria-label="Close"
+                ></button>
 
             </div>
 
         <?php endif; ?>
 
-        <form method="POST" action="login.php">
 
+        <!-- Login Form -->
+        <form
+            method="POST"
+            action="login.php"
+            autocomplete="off"
+        >
+
+            <!-- Account Role -->
             <div class="mb-3">
 
                 <label for="role" class="form-label">
                     Role
                 </label>
 
-                <select name="role" id="role" class="form-select" required>
+                <select
+                    name="role"
+                    id="role"
+                    class="form-select"
+                    required
+                >
 
-                    <option value="">Select account type</option>
+                    <option value="">
+                        Select account type
+                    </option>
 
-                    <option value="Researcher"
-                        <?php echo (($_POST['role'] ?? '') === 'Researcher') ? 'selected' : ''; ?>>
+                    <option
+                        value="Researcher"
+                        <?php echo ($selected_role === 'Researcher') ? 'selected' : ''; ?>
+                    >
                         Researcher
                     </option>
 
-                    <option value="Administrator"
-                        <?php echo (($_POST['role'] ?? '') === 'Administrator') ? 'selected' : ''; ?>>
+                    <option
+                        value="Administrator"
+                        <?php echo ($selected_role === 'Administrator') ? 'selected' : ''; ?>
+                    >
                         Administrator
                     </option>
 
@@ -340,6 +415,8 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
             </div>
 
+
+            <!-- Email Address -->
             <div class="mb-3">
 
                 <label for="email" class="form-label">
@@ -352,12 +429,15 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     id="email"
                     class="form-control"
                     placeholder="Enter your email"
-                    value="<?php echo e($remembered_email); ?>"
+                    value="<?php echo e($email); ?>"
+                    autocomplete="off"
                     required
                 >
 
             </div>
 
+
+            <!-- Password -->
             <div class="mb-3">
 
                 <label for="password" class="form-label">
@@ -372,6 +452,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                         id="password"
                         class="form-control"
                         placeholder="Enter your password"
+                        autocomplete="new-password"
                         required
                     >
 
@@ -381,13 +462,17 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                         id="togglePassword"
                         aria-label="Show password"
                     >
+
                         <i class="bi bi-eye" id="eyeIcon"></i>
+
                     </button>
 
                 </div>
 
             </div>
 
+
+            <!-- Remember Me and Forgot Password -->
             <div class="d-flex justify-content-between align-items-center mb-4">
 
                 <div class="form-check">
@@ -397,7 +482,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                         type="checkbox"
                         name="remember"
                         id="remember"
-                        <?php echo !empty($remembered_email) ? 'checked' : ''; ?>
+                        value="1"
                     >
 
                     <label class="form-check-label" for="remember">
@@ -412,15 +497,20 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
             </div>
 
+
+            <!-- Login Button -->
             <button type="submit" class="login-btn">
 
                 <i class="bi bi-box-arrow-in-right me-2"></i>
+
                 Login
 
             </button>
 
         </form>
 
+
+        <!-- Registration Link -->
         <div class="text-center mt-4">
 
             <span class="text-muted">
@@ -428,7 +518,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             </span>
 
             <a href="register.php" class="register-link">
-                Register 
+                Register
             </a>
 
         </div>
@@ -437,11 +527,18 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
 </div>
 
+
+<!-- Bootstrap JavaScript -->
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 
+
+<!-- Password Visibility -->
 <script>
+
     const togglePassword = document.getElementById('togglePassword');
+
     const passwordInput = document.getElementById('password');
+
     const eyeIcon = document.getElementById('eyeIcon');
 
     togglePassword.addEventListener('click', function () {
@@ -451,6 +548,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         passwordInput.type = isPassword ? 'text' : 'password';
 
         eyeIcon.classList.toggle('bi-eye', !isPassword);
+
         eyeIcon.classList.toggle('bi-eye-slash', isPassword);
 
         togglePassword.setAttribute(
@@ -459,6 +557,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         );
 
     });
+
 </script>
 
 </body>
