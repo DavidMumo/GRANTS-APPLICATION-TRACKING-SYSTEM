@@ -1,7 +1,7 @@
 <?php
 $servername = "sql304.infinityfree.com";
 $username = "if0_43662881";
-$password = "YOUR_VPANEL_PASSWORD";
+$password = "3cILPV61Po";
 $database = "if0_43662881_grants_application_system";
 
 $conn = mysqli_connect($servername, $username, $password, $database);
