@@ -599,6 +599,67 @@ if ($initials === '') {
                 transition: none !important;
             }
         }
+
+        /* MOBILE SIDEBAR DRAWER */
+        .mobile-menu-toggle,
+        .sidebar-backdrop { display: none; }
+
+        @media (max-width: 650px) {
+            .dashboard-layout { display: block; min-height: calc(100vh - 65px); }
+            .profile-sidebar {
+                position: fixed;
+                inset: 0 auto 0 0;
+                width: min(290px, 86vw);
+                min-width: 0;
+                height: 100dvh;
+                min-height: 100dvh;
+                overflow-y: auto;
+                z-index: 1060;
+                padding: 20px 17px 28px;
+                transform: translateX(-105%);
+                transition: transform .25s ease;
+                box-shadow: 8px 0 28px rgba(0,0,0,.22);
+            }
+            body.sidebar-open .profile-sidebar { transform: translateX(0); }
+            .sidebar-brand { margin-bottom: 12px; padding-bottom: 12px; }
+            .profile-section { padding: 10px 5px 18px; }
+            .profile-avatar { width: 65px; height: 65px; }
+            .sidebar-menu { display: block; }
+            .sidebar-menu a { display: flex; margin: 0 0 5px; padding: 11px 12px; font-size: 13px; }
+            .sidebar-heading { margin-top: 15px; }
+            .sidebar-backdrop {
+                display: block;
+                position: fixed;
+                inset: 0;
+                z-index: 1050;
+                background: rgba(15,23,42,.55);
+                opacity: 0;
+                visibility: hidden;
+                transition: opacity .25s ease, visibility .25s ease;
+            }
+            body.sidebar-open .sidebar-backdrop { opacity: 1; visibility: visible; }
+            .mobile-menu-toggle {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                width: 42px;
+                height: 42px;
+                margin: 10px 15px 0;
+                border: 0;
+                border-radius: 10px;
+                background: #172b4d;
+                color: #fff;
+                font-size: 21px;
+                position: relative;
+                z-index: 10;
+            }
+            .dashboard-content { padding: 15px; }
+            .research-hero { padding: 22px 18px; min-height: 230px; }
+            .research-art { display: none; }
+            .hero-text h2 { font-size: 22px; }
+            body.sidebar-open { overflow: hidden; }
+        }
+
     </style>
 </head>
 
@@ -607,10 +668,12 @@ if ($initials === '') {
 <!-- EXISTING TOP NAVIGATION -->
 <?php include("navbar.php"); ?>
 
+<button class="mobile-menu-toggle" type="button" aria-label="Open navigation menu" aria-controls="researcherSidebar" aria-expanded="false" onclick="toggleDashboardSidebar()"><i class="bi bi-list"></i></button>
+
 <div class="dashboard-layout">
 
     <!-- LEFT PROFILE SIDEBAR -->
-    <aside class="profile-sidebar">
+    <aside class="profile-sidebar" id="researcherSidebar">
 
         <div class="sidebar-brand">
             <i class="bi bi-mortarboard-fill"></i>
@@ -717,7 +780,7 @@ if ($initials === '') {
         </div>
 
     </aside>
-
+    <div class="sidebar-backdrop" onclick="closeDashboardSidebar()" aria-hidden="true"></div>
 
     <!-- RIGHT DASHBOARD CONTENT -->
     <main class="dashboard-content">
@@ -1004,6 +1067,24 @@ if ($initials === '') {
 
 </div>
 
+<script>
+function toggleDashboardSidebar() {
+    const isOpen = document.body.classList.toggle('sidebar-open');
+    const button = document.querySelector('.mobile-menu-toggle');
+    if (button) button.setAttribute('aria-expanded', String(isOpen));
+}
+function closeDashboardSidebar() {
+    document.body.classList.remove('sidebar-open');
+    const button = document.querySelector('.mobile-menu-toggle');
+    if (button) button.setAttribute('aria-expanded', 'false');
+}
+document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape') closeDashboardSidebar();
+});
+window.addEventListener('resize', function () {
+    if (window.innerWidth > 650) closeDashboardSidebar();
+});
+</script>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 
 </body>

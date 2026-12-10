@@ -795,6 +795,80 @@ $collaborationChartValues = [
             }
         }
 
+
+        /* MOBILE SIDEBAR DRAWER */
+        .mobile-menu-toggle,
+        .sidebar-backdrop { display: none; }
+
+        @media (max-width: 700px) {
+            .dashboard-wrapper { display: block; min-height: 100vh; }
+            .sidebar {
+                position: fixed;
+                inset: 0 auto 0 0;
+                width: min(285px, 86vw);
+                height: 100dvh;
+                overflow-y: auto;
+                z-index: 1060;
+                padding: 22px 16px 30px;
+                transform: translateX(-105%);
+                transition: transform .25s ease;
+                box-shadow: 8px 0 28px rgba(0,0,0,.22);
+            }
+            body.sidebar-open .sidebar { transform: translateX(0); }
+            .sidebar-label { display: block; }
+            .sidebar a {
+                display: flex;
+                width: 100%;
+                align-items: center;
+                padding: 11px 12px;
+                margin: 3px 0;
+                font-size: 13px;
+            }
+            .sidebar .logout-link { margin-top: 18px; }
+            .sidebar-backdrop {
+                display: block;
+                position: fixed;
+                inset: 0;
+                z-index: 1050;
+                background: rgba(15,23,42,.55);
+                opacity: 0;
+                visibility: hidden;
+                transition: opacity .25s ease, visibility .25s ease;
+            }
+            body.sidebar-open .sidebar-backdrop { opacity: 1; visibility: visible; }
+            .mobile-menu-toggle {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                width: 42px;
+                height: 42px;
+                flex: 0 0 42px;
+                border: 0;
+                border-radius: 10px;
+                background: #14213d;
+                color: #fff;
+                font-size: 21px;
+                box-shadow: 0 3px 10px rgba(0,0,0,.12);
+            }
+            .main-content { padding: 14px; }
+            .topbar { gap: 12px; padding: 14px; margin-bottom: 18px; }
+            .topbar h5 { font-size: 16px; }
+            .admin-profile { min-width: 0; gap: 7px; }
+            .admin-profile > div:last-child { min-width: 0; overflow-wrap: anywhere; }
+            .stats-grid, .management-grid { grid-template-columns: 1fr; gap: 13px; }
+            .hero-banner { padding: 22px 18px; }
+            .hero-graphics { display: none; }
+            .hero-content h2 { font-size: 22px; }
+            .chart-container { height: 250px; }
+            body.sidebar-open { overflow: hidden; }
+        }
+
+        @media (max-width: 380px) {
+            .main-content { padding: 10px; }
+            .topbar { padding: 11px; }
+            .topbar h5 { font-size: 14px; }
+        }
+
     </style>
 
 </head>
@@ -803,9 +877,11 @@ $collaborationChartValues = [
 
 <div class="dashboard-wrapper">
 
+    <button class="mobile-menu-toggle" type="button" aria-label="Open navigation menu" aria-controls="adminSidebar" aria-expanded="false" onclick="toggleDashboardSidebar()"><i class="bi bi-list"></i></button>
+
     <!-- SIDEBAR -->
 
-    <aside class="sidebar">
+    <aside class="sidebar" id="adminSidebar">
 
         <div class="brand">
             <i class="bi bi-buildings brand-icon"></i>
@@ -863,7 +939,7 @@ $collaborationChartValues = [
 </a>
 
     </aside>
-
+    <div class="sidebar-backdrop" onclick="closeDashboardSidebar()" aria-hidden="true"></div>
 
     <!-- MAIN DASHBOARD -->
 
@@ -1397,6 +1473,26 @@ document.addEventListener("DOMContentLoaded", function () {
 
 });
 
+</script>
+
+
+<script>
+function toggleDashboardSidebar() {
+    const isOpen = document.body.classList.toggle('sidebar-open');
+    const button = document.querySelector('.mobile-menu-toggle');
+    if (button) button.setAttribute('aria-expanded', String(isOpen));
+}
+function closeDashboardSidebar() {
+    document.body.classList.remove('sidebar-open');
+    const button = document.querySelector('.mobile-menu-toggle');
+    if (button) button.setAttribute('aria-expanded', 'false');
+}
+document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape') closeDashboardSidebar();
+});
+window.addEventListener('resize', function () {
+    if (window.innerWidth > 700) closeDashboardSidebar();
+});
 </script>
 
 </body>
