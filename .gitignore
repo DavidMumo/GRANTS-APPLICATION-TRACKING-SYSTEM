@@ -26,3 +26,11 @@ Thumbs.db
 /cvs/
 # Local database configuration
 config.local.php
+
+# GrantConnect project backups
+GrantConnect_Backup/
+GrantConnect_Backup.zip
+dashboard_backup_20261210/
+
+# Compressed backup archives
+*.zip
