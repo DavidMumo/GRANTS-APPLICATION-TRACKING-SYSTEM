@@ -1,3 +1,4 @@
+
 <?php
 $servername = "localhost";
 $username = "root";
@@ -7,7 +8,8 @@ $database = "grants_application_system";
 $conn = mysqli_connect($servername, $username, $password, $database);
 
 if (!$conn) {
-    die("Connection failed: " . mysqli_connect_error());
+    die("Local database connection failed: " . mysqli_connect_error());
 }
 
+mysqli_set_charset($conn, "utf8mb4");
 ?>
